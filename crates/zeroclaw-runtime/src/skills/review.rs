@@ -391,9 +391,15 @@ mod tests {
             msg("system", "..."),
             msg("user", "go"),
             msg("assistant", "<tool_call>{}</tool_call>"),
-            msg("user", "[Tool results]\n[Tool attachments: 0]\n<tool_result>a</tool_result>"),
+            msg(
+                "user",
+                "[Tool results]\n[Tool attachments: 0]\n<tool_result>a</tool_result>",
+            ),
             msg("assistant", "<tool_call>{}</tool_call>"),
-            msg("user", "[Tool results]\n[Tool attachments: 0]\n<tool_result>b</tool_result>"),
+            msg(
+                "user",
+                "[Tool results]\n[Tool attachments: 0]\n<tool_result>b</tool_result>",
+            ),
             msg("user", "a plain follow-up question"),
         ];
         assert_eq!(count_tool_iterations(&history), 2);
