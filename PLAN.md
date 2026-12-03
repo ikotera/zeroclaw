@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S2（長い会話・複数の道具結果の安定性）完了。次は S3。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.3.0（§10）
+- 状態: S3（スキルの自動作成・自動改善）完了。次は S4（常駐化）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.4.0（§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -60,8 +60,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 項目 | 参照（Hermes） | このフォーク | 状態 |
 |---|---|---|---|
 | Claude への接続 | Agent SDK で1ターン分を Claude Code に実行させる | `claude` を stream-json で1問い合わせごとに起動（提供元 `claude_cli`） | S1 完了（常駐化は S4） |
-| スキルの自動作成 | エージェントが判断して `skill_manage` | ターン後の処理（本家の機能をそのまま使う） | 試験1と S1 実機（`claude_cli`、道具2回の作業で `SKILL.md` が作られた）で確認済み |
-| スキルの自動改善 | 同上 | 裏の見直し処理（本家の機能） | 未確認 |
+| スキルの自動作成 | エージェントが判断して `skill_manage` | ターン後の処理（本家の機能） | 試験1・S1・S2・S3 実機で確認済み。モデルが `<invoke>` 形式で呼ぶと数えられず作られない不具合を S3 で修正（§8.6） |
+| スキルの自動改善 | 同上 | 裏の見直し処理（本家の機能） | S3 で確認済み（`claude_cli` で `skill_manage patch` によりスキルが書き換わった）。ただし本家の発火条件が XML 方式の提供元で成立しない不具合があり、修正が要った（§8.6） |
 
 ---
 
@@ -90,6 +90,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ログイン情報 | ZeroClaw は保存・読み取り・中継しない。`claude` の自前のログインを使う |
 | 子プロセス | 本家 `acp_cli` の実行ファイルの解決・環境変数の許可リスト・プロセスツリーの後始末を使う |
 | 既存の環境 | Homebrew 版の ZeroClaw（`/opt/homebrew/var/zeroclaw`）、`~/.claude`、`~/.codex`、Hermes の設定に触れない。試験は専用の設定フォルダ（`--config-dir`）で行う |
+| スキルの自動改善 | 書き換えは `skill_manage patch`（一時ファイル → 検証 → 原子的な置換）。**書き換え前の版は保存されない**（`SKILL.md` の末尾に日時と理由の HTML コメント、front-matter に `updated_at`・`improvement_reason`・`version` が残るだけ）。元に戻すにはスキルのフォルダを git で管理するか、書き換え前にコピーを取る（§8.6）。検証に落ちた書き換えは本家が自動で元に戻す |
 | 利用枠 | 本物の Claude を使う結合テストは `#[ignore]` にし、手で実行する。1回の試験の問い合わせ回数の目安を決めて守る |
 
 ---
@@ -102,7 +103,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 組み込みの道具を無効にできるか（ACP 経由・直接起動のそれぞれ） | S0。**確認済み**: A は `session/new` の `_meta.claudeCode.options.tools: []`（モデルに聞くと `NONE`）、B は `--tools ""`（`system/init` の `tools` が `[]`）。利用者の設定の遮断は、A は `settingSources: []` に加え `settings: {remoteControlAtStartup: false}` と最上位の `systemPrompt`（`mode: override`）が必要、B は `--setting-sources "" --strict-mcp-config --system-prompt` で足りる |
 | 待機中・問い合わせ中の RSS と CPU、応答時間、トークン量（方式 A と B） | S0 で `/usr/bin/time -l` と `ps` で計測。**確認済み（haiku、各条件 1〜数回）**: §11.2 と [S0 記録](docs/ikotera/s0/README.md)。待機 10 秒の CPU は A 0.21〜0.24 秒・B 0.18 秒で、どちらも常駐中の `claude` は §11.1 の上限（0.1 秒未満）を超える。常駐は使うときだけ・アイドルで終了にする（S4） |
 | ZeroClaw の文章内の道具呼び出し（XML）を Claude が守るか | S0 で数回試す。**確認済み**: 6 回中 6 回守った（haiku）。S1 の実機で本家のエージェントループが `<tool_call>` を解析し、`glob_search`・`file_read` を2回実行して結果を `<tool_result>` で返す往復が通った（haiku、道具を使う依頼 2 回とも正しい答え。道具なしの依頼 1 回は道具を呼ばず `PONG`） |
-| スキルの自動改善がこの提供元で動くか | S3 |
+| スキルの自動改善がこの提供元で動くか | S3。**確認済み（2026-12-03、haiku）**: 修正後のビルドで `skill_manage patch` が走り `SKILL.md` が書き換わった。修正前は XML 方式の提供元で発火しない（§8.6） |
 
 ---
 
@@ -122,7 +123,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | ID | 要望 | 優先度 | 状態 | 対応ステップ | 備考 |
 |---|---|---|---|---|---|
-| R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 計画済 | S3 | チャットでの依頼を転記。本家の機能を使う。自動作成は master と S1 の `claude_cli` 実機で確認済み（改善は未確認） |
+| R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 完了 | S3 | チャットでの依頼を転記。本家の機能を使う。自動作成・自動改善とも `claude_cli` 実機で確認済み（本家側の不具合 2 件を修正、§8.6）。品質面の改善提案は §8.6 |
 | R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 計画済 | S0〜S2、S4 | チャットでの依頼を転記。S0〜S2 完了（複数ターン・複数の道具結果・XML 風の道具結果が実機で通る）。残りは S4（常駐化） |
 
 ---
@@ -142,7 +143,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | S0 | 接続方式 A・B の試作（scratch）と計測。実際のメッセージの記録。道具呼び出しの方式の決定。**【完了】** | R-002 | §11 に計測値、§1.3・§4.2 を確定、記録したメッセージを `docs/ikotera/s0/` に置く | ikotera-v0.1.0 |
 | S1 | 提供元のコア: 設定の型、起動、1回の会話、取り消し、エラーの扱い。記録したメッセージでの単体テスト。**【完了】**（詳細は §8.4） | R-002 | `cargo test -p zeroclaw-providers` が通る | ikotera-v0.2.0 |
 | S2 | 長い会話・複数の道具結果の安定性（安全策は S1 で実装済みのため、S2 では履歴の渡し方・上限・usage を確認）。**【完了】**（詳細は §8.5） | R-002 | 単体テストと実機（複数ターン・複数の道具結果）で確認 | ikotera-v0.3.0 |
-| S3 | スキルの自動作成・自動改善をこの提供元で通す。計測 | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
+| S3 | スキルの自動作成・自動改善をこの提供元で通す。計測。**【完了】**（詳細は §8.6） | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
 | S4 | セッションの再利用（毎回の起動を避ける） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す | ikotera-v0.5.0 |
 | S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備 | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.6.0 |
 
@@ -241,6 +242,95 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 - 小さく直す案: (a) `chat` を上書き（Q9 の決定と矛盾） (b) 本家の trait に `chat_with_history_usage`（既定は `chat_with_history` を呼んで usage `None`）を足し、既定の `chat` がそれを呼ぶ。(b) は `zeroclaw-api` の公開 trait の変更で本家への別 PR になる。
 - 決定: Q9 と矛盾するため実装せず、§9.2 の Q11 に未決として記録。トークン数は DEBUG ログ（`claude_cli: request usage`）で取れる。
 
+#### 8.6 S3 の詳細（スキルの自動作成・自動改善）
+
+実施日: 2026-12-03。実機は専用の設定フォルダ（scratch の `zc-s23/`）、haiku、release ビルド。
+
+##### 1 回目にスキルが作られなかった原因（証拠付き）
+
+結論: **本家の `extract_tool_calls_from_history`（`crates/zeroclaw-runtime/src/skills/creator.rs`）が、モデルの返答の書き方によっては実行済みの道具呼び出しを数えず、2 件以上という条件を満たさなかった**。`claude_cli` 側の不具合ではない。
+
+- S1 のトレース（`zc-s1/trace-before.jsonl`）の該当ターン。1 回目の応答の生の文字列（`llm_response` の `raw_response`）は `<tool_call>` ではなく Anthropic 形式だった:
+  `<invoke name="glob_search">\n<parameter name="pattern">**/*.md</parameter>\n</invoke>\n\ufffd<tool_result>\n<tool_result>\n<invoke name="glob_search">…` （`parsed_tool_calls: 2`。末尾に化けた U+FFFD と、モデルが勝手に書いた `<tool_result>` を含む）。2 回目の応答は `<tool_call>{"name": "file_read", ...}</tool_call>`（`parsed_tool_calls: 1`）。本家のループのパーサ（`zeroclaw-tool-call-parser`）は両方を解釈し、`glob_search`・`file_read` を実行した（重複の 1 件は「Skipped duplicate tool call」）。
+- プロンプト方式（XML）では、アシスタントの履歴は返答の生の文字列のまま保存される（`agent/turn/parse_response.rs` の `assistant_history_content = response_text.clone()`、`use_native_tools == false` の枝）。
+- スキル作成は履歴から道具呼び出しを `extract_tool_calls_from_history` で再抽出する（`agent/loop_.rs` の `tool_calls.len() >= 2` の条件）。この関数の XML 枝は `<タグ>{JSON}</タグ>` だけを数える手書きの走査で、`<invoke>`＋`<parameter>` 形式は 0 件、`<tool_call>` は 1 件（名前は実際の道具名ではなく `tool_call`）になる。条件に届かないため **スキル作成は試みられず、ログにも何も出ない**（`>= 2` の枝に `else` のログがない。S1 のログに `Auto-created` も `Skill creation skipped` も無かったことと一致）。
+- 再現（単体テスト）: 上の 2 つの生の応答をそのまま履歴にして `extract_tool_calls_from_history` を呼ぶ。修正前のコードでは `got [ToolCallRecord { name: "tool_call", args: Object {"arguments": ..., "name": String("file_read")} }]`（1 件）で `calls.len() >= 2` が失敗する（`cargo test -p zeroclaw-runtime --lib skills::creator::tests::extracts_invoke` の panic 出力）。
+- 同じ条件の実機再現（1 回目を `<invoke>` で呼ばせる）はモデルの気分次第で制御できないため、本書では単体テストを証拠とする。同じ構成の新しい実機では 1 回目から作成された（`zc-s23/a`: `Auto-created skill from execution`）。S2 の実機でも `<invoke>` 形式が 6 ターンの対話の 1 ターン目に出ており、頻度は高くないが起きる（haiku、S1 の 1 回目と S2 の 6 ターン対話の 1 ターン目の 2 例を観測。母数は数えていない）。
+- 除外した仮説と、その確からしさ: slug の検証・既存フォルダとの衝突・重複スキップはいずれも `Ok(None)` を返して `Skill creation skipped` を **DEBUG** で出すだけで、S1 のその回は DEBUG を記録していない（トレースに `request usage` 等の DEBUG が無い）ため、ログの不在だけでは除外できない。除外の根拠は別にある: (1) その時点のワークスペースに `skills/` が無く衝突しない（スキルが現れたのは次の回）、(2) 同じ生成関数の slug が次の回では有効だった、(3) 空のワークスペースでの再現（`zc-s23/a`、DEBUG 付き）では 1 回目から作成された、(4) 上の 1 件しか数えない再現。後続の非同期処理がプロセス終了で切られた可能性は、作成が `run` の同期的な `await` の中（`loop_.rs`）にあり、見直しの前に終わるため低い。以上は再構成による結論で、その回のプロセス内部を直接観測したものではない（推測を含む）。
+
+##### 直したこと（本家側の不具合。`claude_cli` とは別 commit。本家への PR 候補）
+
+| # | 不具合 | 修正 | 場所 |
+|---|---|---|---|
+| 1 | 上記。プロンプト方式で保存された返答の道具呼び出しを数え損なう | XML 枝で、まずループと同じ `zeroclaw_tool_call_parser::parse_tool_calls` を使う（0 件のときだけ従来の走査にフォールバック）。実際の道具名と引数が記録に残る。単体テスト `extracts_invoke_and_tool_call_spellings_the_loop_executed` | `skills/creator.rs` |
+| 2 | **自動改善（見直し）がプロンプト方式の提供元で発火しない**。`should_trigger` は `role == "tool"` のメッセージだけを数えるが、プロンプト方式の道具結果は `user` ロールの `[Tool results]` メッセージで入る。S1 のトレース: 2 回の道具呼び出しのあとで `Skill review: iteration budget not reached, skipping {'iters': 0, 'threshold': 10}` | `count_tool_iterations` が `tool_carrier::is_prompt_tool_carrier` の `user` メッセージも数える（1 ラウンド = 1 回と数える。ネイティブは 1 呼び出し = 1 回なので、複数の道具を並列に呼ぶラウンドでは少なめに数える）。単体テスト `count_tool_iterations_counts_prompt_mode_tool_result_carriers` | `skills/review.rs` |
+
+##### 自動改善の実機確認
+
+- 設定（専用）: `[skills.skill_improvement] enabled = true, cooldown_secs = 0, nudge_interval_iterations = 1`、`[skills.skill_creation] enabled = false`（問い合わせ数の節約）、`context_window = 200000`。作業フォルダに S1 で自動作成されたスキル（`use-glob-search-to-find-the-md-files-in-the-workspace-then-use-f`、version 0.1.0）を置いた。
+- 依頼: 「`glob_search` で `.md` を探し、`notes-gamma.md` を `file_read` して合言葉を答えよ。今後この種の作業では、必ず `ANSWER: <word>`（大文字）だけで答え、頼まれていないファイルは読まないこと。これを覚えておいて」（review_prompt の「利用者の訂正・remember this」の信号）。
+- 結果（トレース）: メインのターン（問い合わせ 3 回）で `ANSWER: PAPAYA`。その後、見直しの fork が `skill_view`（スキルを読む）→ `skill_manage`（`action=patch`）→ 最終応答 `Nothing to save.` の 3 回の問い合わせで走り、`SKILL.md` が書き換わった。合計 6 回、17.15 秒、最大 RSS 約 252 MB。
+- 書き換えの差分（`diff -u`、前 → 後。名前・説明は不変）:
+
+```diff
+-version: 0.1.0
++version: 0.2.0
++updated_at: "2026-12-03T13:22:49.098265+00:00"
++improvement_reason: "User explicitly asked to always reply in the exact format 'ANSWER: <word>' in upper case with no other text, and to never read files they were not asked about. Encoded as a required output format and a read-scope rule."
+-4. **Respond briefly.** Answer in one short sentence unless the user asks for more detail.
++4. **Respond in the required format.** If the user specified a reply format, follow it exactly. Otherwise answer in one short sentence.
++## Output format
++- When the user has specified a reply format (for example `ANSWER: <word>` in upper case), output only that format with no other text, no preamble, and no explanation.
++- Apply the value in the requested case. ...
++- Read only the files the user named. Do not open other files found by the glob, even if they look relevant.
++<!-- Improvement: 2026-12-03T13:22:49.098265+00:00 | Reason: User explicitly asked to ... -->
+```
+
+- 所見: 利用者の訂正を正しく手順（出力形式・読み取りの範囲）に反映し、既存の構成を保ったまま、名前・説明・他の手順は変えなかった。**ただし訂正が 1 回の依頼文の「今後」という指示だったため、見直しはその場の指示を一般化している。実運用では、依頼文の過剰な反映（例: その回限りの形式の指定）が入りうる**（推測。1 回しか確かめていない）。
+- 利用者への要約行（`cli-skills-review-summary`）は出なかった。`summarize_actions` が `role == "tool"` の結果だけを要約元にするため、プロンプト方式では空になる（機能への影響はなく、`Nothing to save.` が最終応答のため行も出ない）。本家 PR の追加候補（未修正）。
+
+##### 取り消し可能性
+
+- 書き換え前の版は**保存されない**（`improver.rs::improve_skill` は既存内容を読み、末尾の監査コメントだけ引き継いで上書きする。`skill_manage.rs` の `pre_snapshot` は検証失敗時の巻き戻し用でメモリ上のみ）。残るのは front-matter の `version`・`updated_at`・`improvement_reason` と、末尾の `<!-- Improvement: 日時 | Reason: 理由 -->` の行（履歴として累積）。
+- したがって、元の内容に戻せるのは、利用者がスキルのフォルダを git で管理しているか、書き換え前にコピーを取った場合だけ。**推奨**: 本番では `skills/` のあるワークスペースを git で管理する（書き換えごとに差分が見える）。本家への提案（実装しない）: `patch` の前に `.versions/SKILL.<日時>.md` を残す。
+- `archive`（スキル全体を `.archive/` に移す）は元に戻せる（フォルダを戻すだけ）。
+- 誤った自動改善を止める手段: `[skills.skill_improvement] enabled = false`、または `cooldown_secs`（既定 3600 秒）で同じスキルの書き換え頻度を下げる。`nudge_interval_iterations`（既定 10）は「道具ラウンドが何回続いたら見直すか」で、1 ラウンドごとに見直す設定（=1）は問い合わせが増えるため試験用。
+
+##### 作られたスキルの質（所見と提案。本家の指示文は変えない）
+
+- 良い点: 本文は一般化されている（`**/*.md` のような具体的なパターンは例として書くが、ファイル名・値は書かない）。`REFLECTION_SYSTEM_PROMPT` に「具体的な値を一般化せよ」とあり、S1・S2・S3 の 3 つのスキルとも守られた。
+- 問題 1（名前）: スキル名（slug）は**利用者の依頼文の先頭 64 文字をそのままハイフンでつないだもの**（`generate_slug(task_description)`）。モデルが `name:` を返しても `normalize_reflected_md` が slug で上書きする。例: `use-glob-search-to-find-the-md-files-in-the-workspace-then-use-f`（単語の途中で切れる）、`read-report-1-md-through-report-5-md-with-file-read-one-call-per`。review_prompt が戒める「その場限りの名前」そのもの。
+- 問題 2（重複）: 重複スキップ（類似度 0.85）は、ループが `create_from_execution_reflected` に埋め込みの提供元として `None` を渡すため**実際には働かない**（`agent/loop_.rs` の呼び出し部）。同じ依頼文は slug の衝突（`AlreadyExists`）で止まるが、言い回しが少し違うと同じ種類のスキルが増える。
+- 提案（実装しない）: (a) 名前は reflection の `name:` を検証して使い、依頼文の slug は使わない（失敗時のみ slug） (b) 埋め込みの提供元をループから渡す（`memory` の埋め込みを再利用） (c) 実運用では `max_skills`（LRU 上限）を小さめに保ち、見直し（改善）が類似スキルの統合・パッチを担う前提にする。reflection の指示文への「名前はクラス単位で短く」の追記は本家の指示文の変更になるため提案に留める。
+- 他の注意: 自動作成されたスキルは `author: zeroclaw-auto`、`version: 0.1.0`。haiku の reflection は 1 回の追加問い合わせで済み、失敗時は `SKILL.toml` にフォールバックする（本家の挙動）。
+
+##### 計測（追加の `claude` 問い合わせ）
+
+| 処理 | 追加の問い合わせ | 時間 | 最大 RSS |
+|---|---|---|---|
+| 自動作成（reflection、道具 2 回の作業の後） | 1 回 | 約 +5 秒（作業のみ 4.7 秒 → 作成込み 9.9 秒） | 約 252 MB（問い合わせは逐次で、同時に 2 プロセスにならない） |
+| 自動改善（見直し fork: 読む → patch → 終了の 3 手） | 3 回（`max_review_iterations` が上限） | 約 +10 秒（メイン 3 回の約 5 秒に対し合計 17.15 秒） | 約 252 MB |
+| S2+S3 実機の問い合わせ合計 | 31 回（上限の目安 40 回以内） | — | — |
+
+##### 検証
+
+- `cargo fmt --all -- --check` が通る。`cargo clippy -p zeroclaw-providers -p zeroclaw-runtime --all-targets -- -D warnings -A clippy::nonminimal_bool` が警告なしで終了（exit 0、修正後のコードで再実行）。
+- `cargo test -p zeroclaw-runtime --lib skills::`: `test result: ok. 286 passed; 0 failed`（新規 2 件を含む）。`cargo test -p zeroclaw-runtime -p zeroclaw-providers` 全体は `6452 passed; 2 failed`（落ちた 2 件は S2 と同じ `relay::local_dial_tests`、v0.2.0 でも同じ。§8.5）。
+- 修正を外すと新規テスト `extracts_invoke_and_tool_call_spellings_the_loop_executed` が落ちることを確認（上記の panic 出力）。
+- 実機: 修正後の release ビルド（`cargo build --release --bin zeroclaw`、8 分 53 秒）で、自動改善が走ることを確認（上記）。
+
+##### 本家への PR 候補（別 commit）
+
+1. `fix(skills): count prompt-mode tool calls when extracting history for skill creation`（`skills/creator.rs`、commit 9e5b0b05e）
+2. `fix(skills): trigger skill review for prompt-mode tool rounds`（`skills/review.rs`、commit e0aced1ea）
+3. 追加候補（未実装）: 見直しの要約行（プロンプト方式で空）、書き換え前の版の保存、スキル名の決め方（reflection の `name` を使う）、埋め込みによる重複排除の配線。
+
+#### 制限（S3 時点で確かめていないこと）
+
+- 本家の issue #11332（channel/gateway 経由では自動作成・見直しが走らない）と #11333（`skill_bundles` 経由のスキルを見直しの道具が見られない）には触れていない。ここでの確認は `zeroclaw agent -m`（CLI 単発）だけ。
+- 見直しが「Nothing to save.」を選ぶ場合の頻度、複数回の見直しでスキルが肥大・劣化するかは未検証（1 回のみ）。
+- 実際の `claude` で `<invoke>` 形式が 1 回目に出る条件の再現はできていない。
+
 ---
 
 ## 9. 未決事項
@@ -276,6 +366,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ikotera-v0.1.0 | 2026-12-03 | S0 完了。接続方式 B・XML の道具呼び出し・名前 `claude_cli` を決定（Q8〜Q10） |
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
 | ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
+| ikotera-v0.4.0 | 2026-12-03 | S3 完了。スキルの自動作成の取りこぼし（`<invoke>` 形式）と自動改善の不発火（`[Tool results]`）を本家側で修正し、`claude_cli` で自動作成・自動改善が走ることを実機で確認。取り消しの可否・品質の所見・計測を記録。詳細は §8.6 |
 
 ---
 
@@ -306,6 +397,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S1 実機: 同種の作業 + スキルの自動作成 | 同上、`--log-level debug` | 8.95 秒（スキルの作成を含む）、最大 RSS 約 253 MB。`skills/.../SKILL.md` が作られた |
 | 2026-12-03 | S2 実機: 5 ファイルを並列に読む | haiku、問い合わせ 2 回（道具 5 件を 1 応答で並列）+ スキル作成 1 回 | 10.84 秒、最大 RSS 約 254 MB |
 | 2026-12-03 | S2 実機: 6 ターンの対話（約 90 KB のファイルを 2 回含む） | 問い合わせ 13 回、`context_window` 未設定 | 27.0 秒、最大 RSS 約 254 MB、入力トークン 約 21,200 → 約 52,000（4 ターン目で履歴トリム） |
+| 2026-12-03 | S3 実機: 自動作成（reflection）の追加コスト | haiku、道具 2 回の作業（3 回の問い合わせ）の後 | 追加の問い合わせ 1 回、作業のみ 約 5 秒 → 作成込み 9.89 秒、最大 RSS 約 252 MB |
+| 2026-12-03 | S3 実機: 自動改善（見直し fork） | haiku、`cooldown_secs = 0`・`nudge_interval_iterations = 1`、メイン 3 回 + 見直し 3 回（`skill_view` → `skill_manage patch` → 終了） | 追加の問い合わせ 3 回、合計 17.15 秒、最大 RSS 約 252 MB（逐次のため増えない） |
 | 2026-12-03 | S2 実機: 3 ターン（約 90 KB を 3 回） | `context_window = 200000`、問い合わせ 6 回 | 11.5 秒、最大 RSS 約 251 MB、入力トークン 約 21,200 → 約 51,500（横ばい）、トリムなし |
 
 ---
@@ -327,6 +420,9 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | 本家は提供元の `context_window` が未設定だと 32,000 トークンを仮定して履歴を落とす。Claude 系の提供元は `context_window = 200000` を必ず書く（書かないと 3〜4 ターンで「前のターンは省略された」と答える） | S2 | 候補 |
 | 2026-12-03 | 複数ターンのトランスクリプトに、道具結果や利用者文の内容をそのまま埋めると、枠の閉じタグ（`</turn>` 等）で偽の利用者ターンを作れる。枠タグだけをエスケープし、道具呼び出しの XML は触らない | S2 | 候補 |
 | 2026-12-03 | ZeroClaw の system prompt は全道具有効で 56,000 文字・約 21,000 トークン。Claude Code の既定（約 5 万）を避けても、道具・スキルを絞らないと 1 回の入力は 2 万トークン超（2 回目以降はキャッシュ読み取り） | S2 | 候補 |
+| 2026-12-03 | プロンプト方式（XML）の提供元では、道具呼び出しの書き方がモデルの気分で `<tool_call>`・`<invoke>` に揺れる。本家の実行側パーサは両方読むが、履歴から呼び出しを数え直す処理（スキル作成）が片方しか読まないと、実行済みの作業が「道具 2 回未満」になり、ログも出ないまま黙って作られない。数え直しは実行側と同じパーサを使う | S3 | 候補 |
+| 2026-12-03 | 本家の自動改善の発火条件（`role == "tool"` の数）は、ネイティブ道具呼び出し前提で、XML 方式の提供元では常に 0。新しい提供元を足したら、スキル作成・見直しの発火条件が履歴の形に依存していないかを確かめる | S3 | 候補 |
+| 2026-12-03 | 自動作成スキルの名前は依頼文の先頭 64 文字の slug で、モデルの `name:` は上書きされる。重複排除の埋め込みはループから `None` で渡るため働かない。自動改善は書き換え前の版を残さないので、`skills/` を git 管理するのが取り消しの前提 | S3 | 候補 |
 | 2026-12-03 | clippy 1.96.0 は `zeroclaw-infra` の既存コードで `nonminimal_bool` の警告を出し、`-D warnings` が全体では通らない（本家 master の既存の問題） | S1 | 候補 |
 
 ---
@@ -337,6 +433,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|
 | 2026-12-03 | 初版作成 |
 | 2026-12-03 | S1 完了（ikotera-v0.2.0）。提供元 `claude_cli` の実装・単体テスト・実機確認。§8.4 を追加し、§3・§6・§7.3・§8.2・§10・§11.2・§12 を更新 |
+| 2026-12-03 | S3 完了（ikotera-v0.4.0）。§8.6 を追加し、§3・§5・§6・§7.3・§8.2・§10・§11.2・§12 を更新。本家側の不具合 2 件を別 commit で修正 |
 | 2026-12-03 | S2 完了（ikotera-v0.3.0）。§8.5 を追加し、§3・§7.3・§8.2・§9.2（Q11）・§10・§11.2・§12 を更新 |
 | 2026-12-03 | S0 完了。利用者が方式 B・XML・`claude_cli` を決定（Q8〜Q10）、§1.3・§4.2・§8.2・§10 を更新 |
 | 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
