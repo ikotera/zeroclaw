@@ -7,6 +7,7 @@ pub mod auth;
 pub mod azure_openai;
 pub mod bedrock;
 pub mod catalog;
+pub mod claude_cli;
 pub mod compatible;
 pub mod copilot;
 pub mod decision;
@@ -1531,6 +1532,9 @@ pub fn canonicalize_v2_model_provider_name(name: &str) -> &str {
         "grok-cli" | "grokcli" => "grok_cli",
         // Antigravity CLI is its own typed slot (ACP subprocess runtime).
         "antigravity-cli" | "agy" => "antigravity_cli",
+        // Claude Code CLI is its own typed slot (stream-json subprocess runtime).
+        // `claude-code` is already an alias of `anthropic` below, so it is not reused.
+        "claude-cli" => "claude_cli",
         // Stepfun-intl folds with a different uri at the schema layer.
         "stepfun-intl" | "step-intl" => "stepfun",
         // Anthropic special folds.
@@ -2421,6 +2425,7 @@ pub fn list_model_providers() -> Vec<ModelProviderInfo> {
             ("copilot", "GitHub Copilot", false),
             ("grok_cli", "Grok Build CLI", true),
             ("antigravity_cli", "Antigravity CLI", true),
+            ("claude_cli", "Claude Code CLI", true),
             ("kilocli", "KiloCLI", true),
             ("kilo", "Kilo", false),
             ("zerorouter", "ZeroRouter", false),
@@ -4561,7 +4566,7 @@ mod tests {
         // `normalize_model_provider_type` in `schema/v2.rs` and never reach
         // the runtime. `azure` is excluded (typed-config required, see
         // `listed_model_providers_are_constructible` skip list); `custom` is
-        // excluded (URI required); `grok_cli` and `antigravity_cli` are
+        // excluded (URI required); `grok_cli`, `antigravity_cli` and `claude_cli` are
         // excluded because ACP requires an explicit absolute working_directory.
         // Dedicated factory tests cover each required-config family.
         let canonical = [
@@ -4659,7 +4664,10 @@ mod tests {
             // ACP CLI providers deliberately refuse the daemon cwd as an
             // implicit trust boundary; a typed alias must provide
             // working_directory.
-            if matches!(model_provider.name, "grok_cli" | "antigravity_cli") {
+            if matches!(
+                model_provider.name,
+                "grok_cli" | "antigravity_cli" | "claude_cli"
+            ) {
                 continue;
             }
             let api_key = if model_provider.name == "hailo_ollama" {

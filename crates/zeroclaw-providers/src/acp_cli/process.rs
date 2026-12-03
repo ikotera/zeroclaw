@@ -222,20 +222,44 @@ async fn terminate_child_tree(child: &mut ManagedChild, guard: &mut ProcessTreeG
     }
 }
 
-/// Spawn the prepared command and run one bounded ACP prompt against it.
+/// Why a bounded child-process exchange failed, independent of the wire
+/// protocol spoken over the child's stdio.
+#[derive(Debug)]
+pub(crate) enum ChildError<E> {
+    /// The program could not be spawned.
+    Spawn(std::io::Error),
+    /// A piped standard stream (`"stdin"`, `"stdout"`, `"stderr"`) was missing.
+    Pipe(&'static str),
+    /// The protocol exchange itself failed.
+    Exchange(E),
+    /// The complete exchange exceeded its deadline.
+    Timeout,
+    /// The exchange completed but the child could not be reaped.
+    Reap,
+}
+
+/// Result plus bounded stderr metadata for logging.
+pub(crate) struct ChildOutcome<T, E> {
+    pub(crate) result: Result<T, ChildError<E>>,
+    pub(crate) stderr: StderrSummary,
+}
+
+/// Spawn the prepared command and run one bounded protocol exchange.
 ///
 /// `cmd` must already carry the program, argv, cwd, and environment. This
 /// function configures stdio and process-tree containment, applies
 /// `deadline` to the complete exchange, and always terminates and reaps the
-/// child before returning.
-pub(crate) async fn run_oneshot_subprocess<A>(
+/// child before returning. `exchange` owns the child's stdin (dropping it
+/// closes the pipe) and stdout. Dropping the returned future (cancellation)
+/// kills the process group through the guard and `kill_on_drop`.
+pub(crate) async fn run_bounded_child<T, E, F, Fut>(
     mut cmd: Command,
     deadline: Duration,
-    request: &OneshotPrompt<'_>,
-    select_auth: A,
-) -> AcpSubprocessOutcome
+    exchange: F,
+) -> ChildOutcome<T, E>
 where
-    A: FnOnce(&Value) -> Result<Option<Value>, AcpError>,
+    F: FnOnce(ChildStdin, ChildStdout) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
 {
     #[cfg(not(windows))]
     cmd.kill_on_drop(true);
@@ -254,49 +278,74 @@ where
     #[cfg(not(windows))]
     let spawn_result = cmd.spawn();
 
-    let failed = |error| AcpSubprocessOutcome {
+    let failed = |error| ChildOutcome {
         result: Err(error),
         stderr: StderrSummary::default(),
     };
 
     let mut child = match spawn_result {
         Ok(child) => child,
-        Err(error) => return failed(AcpSubprocessError::Spawn(error)),
+        Err(error) => return failed(ChildError::Spawn(error)),
     };
 
     let mut process_tree = ProcessTreeGuard::new(child.id());
-    let Some(mut stdin) = take_child_stdin(&mut child) else {
-        return failed(AcpSubprocessError::Pipe("stdin"));
+    let Some(stdin) = take_child_stdin(&mut child) else {
+        return failed(ChildError::Pipe("stdin"));
     };
     let Some(stdout) = take_child_stdout(&mut child) else {
-        return failed(AcpSubprocessError::Pipe("stdout"));
+        return failed(ChildError::Pipe("stdout"));
     };
     let Some(stderr) = take_child_stderr(&mut child) else {
-        return failed(AcpSubprocessError::Pipe("stderr"));
+        return failed(ChildError::Pipe("stderr"));
     };
     let stderr_drain = StderrDrain::start(stderr);
 
-    let request_result = timeout(
-        deadline,
-        protocol::run_oneshot_prompt(&mut stdin, stdout, request, select_auth),
-    )
-    .await;
+    let request_result = timeout(deadline, exchange(stdin, stdout)).await;
 
-    // Closing stdin tells a cooperative ACP server it can stop. We still
-    // terminate the complete tree because a completed turn may have left
-    // tool descendants running.
-    let _ = timeout(STDIN_SHUTDOWN_TIMEOUT, stdin.shutdown()).await;
-    drop(stdin);
+    // We terminate the complete tree because a completed turn may have left
+    // descendants running.
     let reaped = terminate_child_tree(&mut child, &mut process_tree).await;
     let stderr = stderr_drain.finish().await;
 
     let result = match request_result {
-        Ok(Ok(text)) if reaped => Ok(text),
-        Ok(Ok(_)) => Err(AcpSubprocessError::Reap),
-        Ok(Err(error)) => Err(AcpSubprocessError::Protocol(error)),
-        Err(_) => Err(AcpSubprocessError::Timeout),
+        Ok(Ok(value)) if reaped => Ok(value),
+        Ok(Ok(_)) => Err(ChildError::Reap),
+        Ok(Err(error)) => Err(ChildError::Exchange(error)),
+        Err(_) => Err(ChildError::Timeout),
     };
-    AcpSubprocessOutcome { result, stderr }
+    ChildOutcome { result, stderr }
+}
+
+/// Spawn the prepared command and run one bounded ACP prompt against it.
+pub(crate) async fn run_oneshot_subprocess<A>(
+    cmd: Command,
+    deadline: Duration,
+    request: &OneshotPrompt<'_>,
+    select_auth: A,
+) -> AcpSubprocessOutcome
+where
+    A: FnOnce(&Value) -> Result<Option<Value>, AcpError>,
+{
+    let outcome = run_bounded_child(cmd, deadline, |mut stdin, stdout| async move {
+        let result = protocol::run_oneshot_prompt(&mut stdin, stdout, request, select_auth).await;
+        // Closing stdin tells a cooperative ACP server it can stop.
+        let _ = timeout(STDIN_SHUTDOWN_TIMEOUT, stdin.shutdown()).await;
+        drop(stdin);
+        result
+    })
+    .await;
+    let result = match outcome.result {
+        Ok(text) => Ok(text),
+        Err(ChildError::Spawn(error)) => Err(AcpSubprocessError::Spawn(error)),
+        Err(ChildError::Pipe(stream)) => Err(AcpSubprocessError::Pipe(stream)),
+        Err(ChildError::Exchange(error)) => Err(AcpSubprocessError::Protocol(error)),
+        Err(ChildError::Timeout) => Err(AcpSubprocessError::Timeout),
+        Err(ChildError::Reap) => Err(AcpSubprocessError::Reap),
+    };
+    AcpSubprocessOutcome {
+        result,
+        stderr: outcome.stderr,
+    }
 }
 
 /// Record a failed ACP subprocess phase with bounded stderr metadata only.

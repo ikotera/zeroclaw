@@ -566,7 +566,7 @@ use zeroclaw_config::schema::{
     AstraiModelProviderConfig, AtlasCloudModelProviderConfig, AtomicChatModelProviderConfig,
     AuthMode, AvianModelProviderConfig, AzureModelProviderConfig, BaichuanModelProviderConfig,
     BasetenModelProviderConfig, BedrockModelProviderConfig, Bf16ModelProviderConfig,
-    CerebrasModelProviderConfig, CheaperInferenceModelProviderConfig,
+    CerebrasModelProviderConfig, CheaperInferenceModelProviderConfig, ClaudeCliModelProviderConfig,
     CloudflareModelProviderConfig, CohereModelProviderConfig, CopilotModelProviderConfig,
     CrusoeModelProviderConfig, CustomModelProviderConfig, DeepinfraModelProviderConfig,
     DeepmystModelProviderConfig, DeepseekModelProviderConfig, DoubaoModelProviderConfig,
@@ -1834,6 +1834,33 @@ impl FamilyProviderFactory for GrokCliModelProviderConfig {
     }
 }
 
+impl FamilyProviderFactory for ClaudeCliModelProviderConfig {
+    const ENDPOINT: ProviderEndpoint = ProviderEndpoint::CliBacked;
+
+    fn create_provider(
+        &self,
+        alias: &str,
+        key: Option<&str>,
+        _api_url: Option<&str>,
+        _opts: &ModelProviderRuntimeOptions,
+    ) -> Result<Box<dyn ModelProvider>> {
+        Ok(Box::new(
+            crate::claude_cli::ClaudeCliModelProvider::builder(alias)
+                .binary_path(self.binary_path.as_deref())
+                .working_directory(&self.working_directory)
+                .env_passthrough(self.env_passthrough.clone())
+                // The builder refuses a configured key: auth is the `claude` login.
+                .api_key(key)
+                .timeout_secs(self.base.timeout_secs)
+                .build()?,
+        ))
+    }
+
+    fn fallback_auth_ready(&self, _key: Option<&str>, _opts: &ModelProviderRuntimeOptions) -> bool {
+        true
+    }
+}
+
 impl FamilyProviderFactory for AntigravityCliModelProviderConfig {
     const ENDPOINT: ProviderEndpoint = ProviderEndpoint::CliBacked;
 
@@ -2458,7 +2485,13 @@ mod tests {
                 "{family} requires operator endpoint input"
             );
         }
-        for family in ["gemini_cli", "grok_cli", "antigravity_cli", "kilocli"] {
+        for family in [
+            "gemini_cli",
+            "grok_cli",
+            "antigravity_cli",
+            "claude_cli",
+            "kilocli",
+        ] {
             assert_eq!(
                 endpoint_for_family(family),
                 Some(ProviderEndpoint::CliBacked),
@@ -2517,6 +2550,42 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.to_string().contains("not both"));
+    }
+
+    #[test]
+    fn claude_cli_factory_builds_without_key_and_refuses_one() {
+        let working_directory = tempfile::tempdir().expect("temporary working directory");
+        let config = ClaudeCliModelProviderConfig {
+            binary_path: Some(
+                std::env::current_exe()
+                    .expect("test executable")
+                    .display()
+                    .to_string(),
+            ),
+            working_directory: working_directory.path().display().to_string(),
+            ..Default::default()
+        };
+        assert!(
+            config
+                .create_provider(
+                    "default",
+                    None,
+                    None,
+                    &ModelProviderRuntimeOptions::default()
+                )
+                .is_ok()
+        );
+        let error = match config.create_provider(
+            "default",
+            Some("sk-ant-example"),
+            None,
+            &ModelProviderRuntimeOptions::default(),
+        ) {
+            Ok(_) => panic!("an api_key must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("does not accept an api_key"));
+        assert!(!error.to_string().contains("sk-ant-example"));
     }
 
     #[test]

@@ -266,6 +266,10 @@ hermes = "none"
 openclaw = "none"
 hermes = "none"
 
+[providers.claude_cli]
+openclaw = "none"
+hermes = "none"
+
 [providers.bedrock]
 openclaw = "supported"
 hermes = "supported"
