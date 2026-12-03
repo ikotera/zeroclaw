@@ -3310,6 +3310,36 @@ pub struct GrokCliModelProviderConfig {
     pub max_acp_stdout_bytes: Option<usize>,
 }
 
+// ── Claude Code CLI (stream-json subprocess) ──
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[prefix = "providers.models.claude_cli"]
+pub struct ClaudeCliModelProviderConfig {
+    #[nested]
+    #[serde(flatten)]
+    pub base: ModelProviderConfig,
+    /// Absolute path or bare executable name for the Claude Code CLI
+    /// (default: `claude`). Bare names resolve only from absolute PATH
+    /// directories; empty and relative PATH entries are ignored before the
+    /// subprocess working directory is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_path: Option<String>,
+    /// Required absolute working directory for the `claude` subprocess. The
+    /// directory must exist when the provider is built. Claude Code keeps
+    /// settings and memory per directory, so use a directory dedicated to this
+    /// alias. Authentication is the operator's own `claude` login; this alias
+    /// takes no `api_key` and validation rejects one.
+    pub working_directory: String,
+    /// Extra environment variable names inherited by the `claude`
+    /// subprocess, resolved from the ZeroClaw process environment at spawn
+    /// time. The default is empty so unrelated daemon secrets stay blocked.
+    /// `ANTHROPIC_*` and `CLAUDE_*` names are rejected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[credential_class = "legacy_env_path"]
+    pub env_passthrough: Vec<String>,
+}
+
 // ── Antigravity CLI (ACP subprocess) ──
 
 /// How the `agy acp` child authenticates for an `antigravity_cli` alias.
@@ -4074,6 +4104,7 @@ impl_default_family_endpoint! {
     GeminiCliModelProviderConfig,
     GrokCliModelProviderConfig,
     AntigravityCliModelProviderConfig,
+    ClaudeCliModelProviderConfig,
     LmstudioModelProviderConfig,
     LlamacppModelProviderConfig,
     SglangModelProviderConfig,
@@ -25379,6 +25410,30 @@ impl Config {
         Ok(())
     }
 
+    /// Refuse an `api_key` on a `claude_cli` alias. The provider runs the
+    /// operator's own `claude` login and never stores or forwards Claude
+    /// credentials, so a key here would be silently ignored or mistaken for a
+    /// working credential.
+    fn validate_claude_cli_aliases(&self) -> Result<()> {
+        let mut aliases: Vec<&String> = self.providers.models.claude_cli.keys().collect();
+        aliases.sort();
+        for alias in aliases {
+            let configured = self.providers.models.claude_cli[alias]
+                .base
+                .api_key
+                .as_deref()
+                .is_some_and(|key| !key.trim().is_empty());
+            if configured {
+                validation_bail!(
+                    ValidationFailed,
+                    format!("providers.models.claude_cli.{alias}.api_key"),
+                    "providers.models.claude_cli.{alias}.api_key: claude_cli runs the `claude` CLI under its own login and takes no api_key; remove it and sign in with `claude`"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Validate configuration values that would cause runtime failures.
     ///
     /// Called after TOML deserialization and env-override application to catch
@@ -27443,6 +27498,7 @@ impl Config {
         // error, so checking them earlier would hide every problem in the
         // checks above, which guard live behavior, behind a removal notice.
         self.validate_retired_gemini_cli()?;
+        self.validate_claude_cli_aliases()?;
 
         Ok(())
     }
@@ -35998,6 +36054,50 @@ auto_save = true
         );
         let serialized = toml::to_string(&parsed).unwrap();
         assert!(serialized.contains("tool_result_image_policy = \"image_url\""));
+    }
+
+    #[::core::prelude::v1::test]
+    fn claude_cli_alias_requires_working_directory() {
+        let error = toml::from_str::<ClaudeCliModelProviderConfig>("model = \"haiku\"")
+            .expect_err("working_directory is required");
+        assert!(error.to_string().contains("working_directory"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn claude_cli_alias_deserializes_and_rejects_api_key_on_validate() {
+        let parsed: ClaudeCliModelProviderConfig = toml::from_str(
+            r#"
+                model = "haiku"
+                working_directory = "/srv/zeroclaw/claude-cwd"
+                env_passthrough = ["EXTRA"]
+            "#,
+        )
+        .expect("minimal claude_cli alias");
+        assert_eq!(parsed.working_directory, "/srv/zeroclaw/claude-cwd");
+        assert_eq!(parsed.env_passthrough, ["EXTRA"]);
+
+        let mut config = Config::default();
+        config
+            .providers
+            .models
+            .claude_cli
+            .insert("default".into(), parsed.clone());
+        config.validate().expect("alias without api_key validates");
+
+        let mut keyed = parsed;
+        keyed.base.api_key = Some("sk-ant-example".into());
+        config
+            .providers
+            .models
+            .claude_cli
+            .insert("default".into(), keyed);
+        let error = config.validate().expect_err("api_key refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("providers.models.claude_cli.default.api_key"),
+            "{message}"
+        );
+        assert!(!message.contains("sk-ant-example"), "{message}");
     }
 
     #[::core::prelude::v1::test]
