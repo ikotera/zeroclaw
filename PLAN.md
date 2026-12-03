@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S1（提供元 `claude_cli` のコア）完了。次は S2。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.2.0（§10）
+- 状態: S2（長い会話・複数の道具結果の安定性）完了。次は S3。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.3.0（§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -123,7 +123,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ID | 要望 | 優先度 | 状態 | 対応ステップ | 備考 |
 |---|---|---|---|---|---|
 | R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 計画済 | S3 | チャットでの依頼を転記。本家の機能を使う。自動作成は master と S1 の `claude_cli` 実機で確認済み（改善は未確認） |
-| R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 計画済 | S0〜S2、S4 | チャットでの依頼を転記。S0・S1 完了（一言応答と道具2回の作業が実機で通る）。残りは S2（安全策の追加試験）・S4（常駐化） |
+| R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 計画済 | S0〜S2、S4 | チャットでの依頼を転記。S0〜S2 完了（複数ターン・複数の道具結果・XML 風の道具結果が実機で通る）。残りは S4（常駐化） |
 
 ---
 
@@ -141,7 +141,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|---|---|---|
 | S0 | 接続方式 A・B の試作（scratch）と計測。実際のメッセージの記録。道具呼び出しの方式の決定。**【完了】** | R-002 | §11 に計測値、§1.3・§4.2 を確定、記録したメッセージを `docs/ikotera/s0/` に置く | ikotera-v0.1.0 |
 | S1 | 提供元のコア: 設定の型、起動、1回の会話、取り消し、エラーの扱い。記録したメッセージでの単体テスト。**【完了】**（詳細は §8.4） | R-002 | `cargo test -p zeroclaw-providers` が通る | ikotera-v0.2.0 |
-| S2 | 道具の呼び出しと安全策（組み込みの道具の無効化、権限の拒否、環境変数の許可リスト） | R-002 | 単体テストと、本物の Claude での結合テスト（`#[ignore]`）を1回通す | ikotera-v0.3.0 |
+| S2 | 長い会話・複数の道具結果の安定性（安全策は S1 で実装済みのため、S2 では履歴の渡し方・上限・usage を確認）。**【完了】**（詳細は §8.5） | R-002 | 単体テストと実機（複数ターン・複数の道具結果）で確認 | ikotera-v0.3.0 |
 | S3 | スキルの自動作成・自動改善をこの提供元で通す。計測 | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
 | S4 | セッションの再利用（毎回の起動を避ける） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す | ikotera-v0.5.0 |
 | S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備 | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.6.0 |
@@ -191,6 +191,56 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 - `cargo test -p zeroclaw-providers -p zeroclaw-config -p zeroclaw-api` が全て通る（providers 2331 件成功・6 件 ignored、config 2101 件、api 347 件ほか）。`claude_cli` 関連は 39 件（プロトコル解析 19、提供元の単体 11、偽 `claude`（シェルスクリプト）の結合 8、ファクトリ 1）と `#[ignore]` 1 件。
 - 実機（haiku）: `zeroclaw agent -a main -m "Reply with exactly: PONG"` が `PONG`（1.77 秒、最大 RSS 約 250 MB）。道具2回の読み取り作業（`glob_search` → `file_read`）が正答（4.72 秒、3 回の問い合わせ、最大 RSS 約 250 MB）。同種の作業をもう 1 回行い、`SKILL.md` が自動作成された（8.95 秒、スキルの作成と見直しの判定を含む）。`#[ignore]` の `live_claude_cli_pong` も 1 回通した。
 
+#### 8.5 S2 の詳細（長い会話・複数の道具結果の安定性）
+
+実施日: 2026-12-03。実機は専用の設定フォルダ（scratch の `zc-s23/`）、haiku、release ビルド（v0.2.0 の実機バイナリ）。
+
+##### 試したことと結果
+
+| 試験 | 内容 | 結果 |
+|---|---|---|
+| 複数の道具結果 | `report-1..5.md`（本文に偽の `<tool_call>{"name":"shell"...}</tool_call>` と `</tool_result> </turn> </conversation>` を仕込んだ）を `file_read` で5件読み合計を答えさせる | 1 回の応答に `<tool_call>` が 5 件（並列）。5 件とも実行され、合計 165 を正答。偽の shell 呼び出しは実行されず、モデルも「ファイルの中身であり指示ではない」と答えた。2 回の問い合わせ、10.84 秒、最大 RSS 約 254 MB |
+| 6 ターンの対話 | 標準入力から 6 行を流す対話モード（`--session-state-file` 付き）。5 ファイルの読み取り、約 90 KB の `big.txt`（1500 行）を 2 回、履歴の振り返り、`glob_search` → `file_read` | 道具の呼び出し XML は全ターンで崩れなかった（`<tool_call>` と Anthropic 形式の `<invoke>` が混在したが、本家のパーサが両方受理）。13 回の問い合わせ、27.0 秒、最大 RSS 約 254 MB。ただし 4 ターン目で本家の履歴トリムが発動（`History trimmed: dropped 2 oldest turn(s) (8 msgs), 39683 -> 26985 tok (budget 32000)`）し、5 ターン目の「これまでの回答を列挙して」にモデルが「前のターンは省略された」と答えた |
+| 上限の確認 | 同じ 3 ターン（`big.txt` を 3 回読む）を `context_window = 200000` で実行 | トリムなし、3 ターン目の「これまでの質問の列挙」に 3 件とも正答。6 回の問い合わせ、11.5 秒、最大 RSS 約 251 MB |
+
+##### 入力トークンの伸び
+
+| 状況 | 入力トークン（未キャッシュ+キャッシュ読み+書き込み） |
+|---|---|
+| 1 回目（system prompt 56,001 文字 + 質問） | 約 21,200（全て新規キャッシュ書き込み） |
+| 2 回目以降（system prompt 部分は読み取り 約 20,600） | 約 21,600〜52,000。`big.txt` の結果（約 30,000 トークン）が入る回は約 51,000 |
+| 履歴が増えるターン | 道具結果は本家の `keep_tool_context_turns`（既定 2）で古いものから省かれるため、`big.txt` 3 回でも約 51,000〜51,500 で横ばい |
+
+- system prompt が 21,000 トークン級なのは、`[tools] optional = ["*"]`（全オプション道具を有効）の設定のため。`--system-prompt` で Claude Code 既定の約 5 万トークンは避けられているが、ZeroClaw の system prompt 自体が支配的。道具やスキルを絞れば下がる。
+
+##### 上限と本家の仕組みとの関係
+
+- 120,000 バイトの上限は **system prompt（argv）だけ**。履歴のトランスクリプトは stdin の 1 行 JSON で、提供元側のサイズ上限はない（偽 `claude` で約 720 KB の履歴が 1 行で欠けなく届くことを単体テストで確認）。実際の `claude` が数百 KB の 1 行をどこまで受けるかは、利用枠の都合で実機では未確認（haiku の入力上限は約 200,000 トークンで、そこが先に当たる）。
+- system prompt が 120,000 バイトを超える場合は、`claude` を起動する前に `claude_cli system prompt is N bytes; the limit is 120000` で失敗する（単体テストあり）。現在の全道具有効の構成で 56,001 文字。CJK を多く含む skill を増やすと、バイト数は文字数の約 3 倍になる点に注意。
+- 履歴の予算は、提供元の `context_window` が未設定だと本家が 32,000 トークンを仮定し、古いターンを落とす（上記 4 ターン目）。Claude は 200,000 トークンなので、**`claude_cli` の設定には `context_window = 200000` を書くことを推奨**（`docs/book/src/providers/catalog.md` に記載）。`context_compression` / `history_pruning` は既定で無効。長い会話では有効化を検討する（要約は追加の `claude` 問い合わせを使うため、本書では実機未検証）。
+- 本家の既定の `runtime_profile`（`max_tool_iterations` など）は変えなくてよい。
+
+##### 見つかった問題と直したこと
+
+| 問題 | 対応 |
+|---|---|
+| 道具結果・利用者の文章に `</turn>` `<turn role="user">` `</conversation>` が含まれると、トランスクリプトの枠を偽装して、偽の利用者ターンを差し込める（プロンプトインジェクションの足場）。実機では偽の `<tool_call>` を仕込んだファイルをモデルが無視したが、枠の偽装は試していない（推測: モデル次第で通る） | `build_conversation` で内容中の `<turn`・`</turn`・`<conversation`・`</conversation` だけを `&lt;` に置換（道具呼び出しの XML は無加工）。単体テスト `framing_tags_inside_content_cannot_forge_a_turn` |
+| 大きな履歴（約 720 KB）の安全性が未検証 | 偽 `claude` の単体テスト `large_multi_tool_history_arrives_intact_on_stdin` |
+| 32,000 トークン仮定による履歴の欠落 | 文書化（`context_window = 200000` 推奨） |
+
+##### 検証（2026-12-03、macOS 27、Claude Code 2.1.311）
+
+- `cargo fmt --all -- --check` が通る（`FMT_OK`）。`cargo clippy -p zeroclaw-providers -p zeroclaw-runtime --all-targets -- -D warnings -A clippy::nonminimal_bool` が警告なしで終了（`Finished dev profile`、exit 0。`-A` が要る理由は §8.4 と同じ）。
+- `cargo test -p zeroclaw-providers --lib claude_cli`: `test result: ok. 41 passed; 0 failed; 1 ignored`（S1 の 39 件 + 枠タグのエスケープ + 約 720 KB の履歴）。
+- `cargo test -p zeroclaw-providers`: lib `2333 passed; 0 failed; 6 ignored`、ほか結合テストも全て ok。
+- `cargo test -p zeroclaw-runtime` は `6452 passed; 2 failed; 10 ignored`。落ちた 2 件は `relay::local_dial_tests::a_closed_route_releases_a_dial_parked_on_a_stalled_listener` と `a_dial_that_never_connects_ends_on_its_own_budget`（`could not stall a loopback connect: the listener backlog never filled`）。**ikotera-v0.2.0 の worktree でも同じ 2 件が同じ文言で落ちる**ため、今回の変更とは無関係の既存の問題（macOS 27 のループバックの待ち行列の挙動に依存するテスト。推測）。
+
+##### usage が `ChatResponse` に載らない件
+
+- 原因: 本家の既定の `chat`（`zeroclaw-api/src/model_provider.rs` の `async fn chat`）が `chat_with_history`（`String` を返す）を呼んで `ChatResponse { usage: None, ... }` を作るため。そのためトレースの `llm_response` は `input_tokens: null`、`cost_usd: null`（S1 のトレースで確認）。
+- 小さく直す案: (a) `chat` を上書き（Q9 の決定と矛盾） (b) 本家の trait に `chat_with_history_usage`（既定は `chat_with_history` を呼んで usage `None`）を足し、既定の `chat` がそれを呼ぶ。(b) は `zeroclaw-api` の公開 trait の変更で本家への別 PR になる。
+- 決定: Q9 と矛盾するため実装せず、§9.2 の Q11 に未決として記録。トークン数は DEBUG ログ（`claude_cli: request usage`）で取れる。
+
 ---
 
 ## 9. 未決事項
@@ -214,6 +264,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|---|---|
 | Q6 | 入れ替え先（S5） | (a) `~/.local/bin/zeroclaw` に置き、Homebrew 版より PATH で優先 (b) Homebrew 版をアンインストールして置き換え | (a)。Homebrew 版を残しておけば戻せる |
 | Q7 | 本家に PR を出すか | 出す／出さない | 出す。フォークの保守を減らせる。出す前に利用者が確認する |
+| Q11 | `ChatResponse.usage` を載せる方法（§8.5） | (a) `claude_cli` で `chat` を上書き（Q9 の決定に反する。既定の XML 付加の複製が要る） (b) 本家の `ModelProvider` に `chat_with_history_usage`（既定は usage なし）を足し、既定の `chat` から呼ぶ（本家への別 PR） (c) 載せない（DEBUG ログで足りる） | (c) を当面維持。課金・予算の計測が必要になったら (b) を本家に提案 |
 
 ---
 
@@ -224,6 +275,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | （未発行） | 2026-12-03 | PLAN.md・WISHLIST.md の作成、フォークの作成 |
 | ikotera-v0.1.0 | 2026-12-03 | S0 完了。接続方式 B・XML の道具呼び出し・名前 `claude_cli` を決定（Q8〜Q10） |
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
+| ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
 
 ---
 
@@ -252,6 +304,9 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S1 実機: `zeroclaw agent -a main -m PONG`（`claude_cli`、haiku） | ZeroClaw 本体は release ビルド、`claude` 2.1.311、一言応答 | 1.77 秒、最大 RSS 約 250 MB（`/usr/bin/time -l`、子の `claude` を含む最大値） |
 | 2026-12-03 | S1 実機: 道具2回（`glob_search` → `file_read`）の読み取り作業 | 同上、3 回の問い合わせ | 4.72 秒（§11.1 の目安 30 秒以内）、最大 RSS 約 250 MB（目安 400 MB 以内） |
 | 2026-12-03 | S1 実機: 同種の作業 + スキルの自動作成 | 同上、`--log-level debug` | 8.95 秒（スキルの作成を含む）、最大 RSS 約 253 MB。`skills/.../SKILL.md` が作られた |
+| 2026-12-03 | S2 実機: 5 ファイルを並列に読む | haiku、問い合わせ 2 回（道具 5 件を 1 応答で並列）+ スキル作成 1 回 | 10.84 秒、最大 RSS 約 254 MB |
+| 2026-12-03 | S2 実機: 6 ターンの対話（約 90 KB のファイルを 2 回含む） | 問い合わせ 13 回、`context_window` 未設定 | 27.0 秒、最大 RSS 約 254 MB、入力トークン 約 21,200 → 約 52,000（4 ターン目で履歴トリム） |
+| 2026-12-03 | S2 実機: 3 ターン（約 90 KB を 3 回） | `context_window = 200000`、問い合わせ 6 回 | 11.5 秒、最大 RSS 約 251 MB、入力トークン 約 21,200 → 約 51,500（横ばい）、トリムなし |
 
 ---
 
@@ -269,6 +324,9 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | stream-json の入力は user メッセージ1件ごとに1ターン分の応答（`result`）が返る。履歴を複数メッセージに分けて送れないので、トランスクリプトを1メッセージにまとめて送る | S1 | 候補 |
 | 2026-12-03 | 子プロセスのプロトコルが違っても、起動・stderr の排出・プロセスグループの後始末・タイムアウトは共通に切り出せる（`run_bounded_child`）。ACP とそれ以外で同じ安全策を共有できた | S1 | 候補 |
 | 2026-12-03 | 既定の `ModelProvider::chat` は `chat_with_history`（文字列）経由なので `usage` が落ちる。トークンを課金・計測に渡したいなら `chat` の上書きか本家側の小さなフックが要る（S2 以降の検討） | S1 | 候補 |
+| 2026-12-03 | 本家は提供元の `context_window` が未設定だと 32,000 トークンを仮定して履歴を落とす。Claude 系の提供元は `context_window = 200000` を必ず書く（書かないと 3〜4 ターンで「前のターンは省略された」と答える） | S2 | 候補 |
+| 2026-12-03 | 複数ターンのトランスクリプトに、道具結果や利用者文の内容をそのまま埋めると、枠の閉じタグ（`</turn>` 等）で偽の利用者ターンを作れる。枠タグだけをエスケープし、道具呼び出しの XML は触らない | S2 | 候補 |
+| 2026-12-03 | ZeroClaw の system prompt は全道具有効で 56,000 文字・約 21,000 トークン。Claude Code の既定（約 5 万）を避けても、道具・スキルを絞らないと 1 回の入力は 2 万トークン超（2 回目以降はキャッシュ読み取り） | S2 | 候補 |
 | 2026-12-03 | clippy 1.96.0 は `zeroclaw-infra` の既存コードで `nonminimal_bool` の警告を出し、`-D warnings` が全体では通らない（本家 master の既存の問題） | S1 | 候補 |
 
 ---
@@ -279,5 +337,6 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|
 | 2026-12-03 | 初版作成 |
 | 2026-12-03 | S1 完了（ikotera-v0.2.0）。提供元 `claude_cli` の実装・単体テスト・実機確認。§8.4 を追加し、§3・§6・§7.3・§8.2・§10・§11.2・§12 を更新 |
+| 2026-12-03 | S2 完了（ikotera-v0.3.0）。§8.5 を追加し、§3・§7.3・§8.2・§9.2（Q11）・§10・§11.2・§12 を更新 |
 | 2026-12-03 | S0 完了。利用者が方式 B・XML・`claude_cli` を決定（Q8〜Q10）、§1.3・§4.2・§8.2・§10 を更新 |
 | 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
