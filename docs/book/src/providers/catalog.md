@@ -164,6 +164,27 @@ passed in argv, so it is visible to local process listings and is capped at
 120,000 bytes. Image input is not supported. Validated against Claude Code
 `2.1.311`; treat CLI upgrades as a compatibility change.
 
+**Long conversations.** The whole history is re-sent on every request inside
+one transcript (stdin, no size cap of its own), so input tokens grow with the
+history. ZeroClaw's system prompt alone is about 55,000 characters (roughly
+21,000 tokens) with all tools enabled; it is cached after the first request.
+Framing tags (`<turn>`, `<conversation>`) inside message content are escaped,
+so tool results cannot forge a turn. Recommended for multi-turn use:
+
+```toml
+[providers.models.claude_cli.default]
+context_window = 200000   # without it ZeroClaw assumes 32,000 tokens and drops old turns
+```
+
+With the 32,000-token fallback a three-turn session that read a large file
+already lost its earliest turns ("History trimmed: dropped 2 oldest turn(s)"),
+and the model answered that the earlier turns "were omitted". For very long
+sessions also consider `[runtime_profiles.<name>.context_compression]`
+(`enabled = true`) or `history_pruning`; both are off by default. If the system
+prompt (tools plus skills) ever exceeds 120,000 bytes the request fails before
+`claude` starts with `claude_cli system prompt is N bytes; the limit is 120000`;
+disable optional tools or skills to shrink it.
+
 ### Grok Build CLI: slot `grok_cli`
 
 Shells out to the Grok Build CLI through the documented **`grok agent stdio`**
