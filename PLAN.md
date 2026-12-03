@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S3（スキルの自動作成・自動改善）完了。次は S4（常駐化）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.4.0（§10）
+- 状態: S5（入れ替えと本家への PR の準備）完了。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.5.0（§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -59,7 +59,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | 項目 | 参照（Hermes） | このフォーク | 状態 |
 |---|---|---|---|
-| Claude への接続 | Agent SDK で1ターン分を Claude Code に実行させる | `claude` を stream-json で1問い合わせごとに起動（提供元 `claude_cli`） | S1 完了（常駐化は S4） |
+| Claude への接続 | Agent SDK で1ターン分を Claude Code に実行させる | `claude` を stream-json で1問い合わせごとに起動（提供元 `claude_cli`） | S1 完了（常駐化は S4 で検討したが見送り、Q12） |
 | スキルの自動作成 | エージェントが判断して `skill_manage` | ターン後の処理（本家の機能） | 試験1・S1・S2・S3 実機で確認済み。モデルが `<invoke>` 形式で呼ぶと数えられず作られない不具合を S3 で修正（§8.6） |
 | スキルの自動改善 | 同上 | 裏の見直し処理（本家の機能） | S3 で確認済み（`claude_cli` で `skill_manage patch` によりスキルが書き換わった）。ただし本家の発火条件が XML 方式の提供元で成立しない不具合があり、修正が要った（§8.6） |
 
@@ -123,8 +123,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | ID | 要望 | 優先度 | 状態 | 対応ステップ | 備考 |
 |---|---|---|---|---|---|
-| R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 完了 | S3 | チャットでの依頼を転記。本家の機能を使う。自動作成・自動改善とも `claude_cli` 実機で確認済み（本家側の不具合 2 件を修正、§8.6）。品質面の改善提案は §8.6 |
-| R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 計画済 | S0〜S2、S4 | チャットでの依頼を転記。S0〜S2 完了（複数ターン・複数の道具結果・XML 風の道具結果が実機で通る）。残りは S4（常駐化） |
+| R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 完了 | S3、S5 | チャットでの依頼を転記。本家の機能を使う。自動作成・自動改善とも `claude_cli` 実機で確認済み（本家側の不具合 2 件を修正、§8.6）。品質面の改善提案は §8.6 |
+| R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 完了 | S0〜S2、S5 | チャットでの依頼を転記。S0〜S2 完了、S4（常駐化）は見送り（Q12）、S5 で `~/.local/bin/zeroclaw` に入れ替え済み（§8.7）。本家への PR は準備済み・未作成（Q7） |
 
 ---
 
@@ -144,14 +144,14 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | S1 | 提供元のコア: 設定の型、起動、1回の会話、取り消し、エラーの扱い。記録したメッセージでの単体テスト。**【完了】**（詳細は §8.4） | R-002 | `cargo test -p zeroclaw-providers` が通る | ikotera-v0.2.0 |
 | S2 | 長い会話・複数の道具結果の安定性（安全策は S1 で実装済みのため、S2 では履歴の渡し方・上限・usage を確認）。**【完了】**（詳細は §8.5） | R-002 | 単体テストと実機（複数ターン・複数の道具結果）で確認 | ikotera-v0.3.0 |
 | S3 | スキルの自動作成・自動改善をこの提供元で通す。計測。**【完了】**（詳細は §8.6） | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
-| S4 | セッションの再利用（毎回の起動を避ける） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す | ikotera-v0.5.0 |
-| S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備 | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.6.0 |
+| S4 | セッションの再利用（毎回の起動を避ける）。**【見送り】**（Q12） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す。S0 の計測では短縮は起動の約 0.7 秒だけで、常駐すると待機中の CPU が §11.1 の上限を超えるため、利用者が見送りと決定（2026-12-03） | — |
+| S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備。**【完了】**（詳細は §8.7） | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.5.0 |
 
 ### 8.3 順序の根拠
 
 - S0 を最初に置く: 接続方式で負荷と実装量が大きく変わる。プロトコルは推測で書かない（[[LLMエージェントのアプリ組み込み]]）。
 - S1・S2 を分ける: 会話だけの提供元で本家の型に乗るかを先に確かめ、安全策と道具の呼び出しを独立して試験する。
-- 最小実用版は S3 で揃う。S4 は省資源の改善。
+- 最小実用版は S3 で揃う。S4 は省資源の改善だったが、計測の結果、見送り（Q12）。
 
 ### 8.4 S1 の詳細（提供元 `claude_cli` のコア）
 
@@ -176,11 +176,11 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 - 道具呼び出しは XML のまま本家の既定の `chat` に任せる（Q9）。既定の `chat` は `chat_with_history` を呼ぶので、提供元は `chat_with_history` だけ上書きした。
 - stream-json の入力は user メッセージごとに 1 ターン分の応答が返るため、履歴を複数の user メッセージに分けて送ると応答が複数になる。そこで **履歴全体を 1 つの user メッセージ（トランスクリプト）にまとめて送る**。system メッセージは全部連結して `--system-prompt` に、残り（user・assistant・道具結果の user）を `<conversation><turn role="...">…</turn>…</conversation>` に並べ、末尾に「最後のターンに対するアシスタントの次の返信だけを書け」と指示する。user メッセージが 1 つだけのとき（最初のターン）は枠を付けず原文のまま送る。
 - 根拠: 実機で道具2回の往復（assistant の `<tool_call>` と user の `<tool_result>` を含む 3 回の問い合わせ）が通った。**推測**: 枠の文言は 3 回の実機でしか試しておらず、長い履歴・複数の道具結果・ロールの種類が増えたときの安定性は未確認。トランスクリプトの文言は S2 で調整の余地がある。
-- 代替（S4 の候補）: 常駐セッションに差分だけ送る。履歴の再送は毎回の入力トークンが履歴の長さに比例して増える。
+- 代替（S4 の候補、後に見送り）: 常駐セッションに差分だけ送る。履歴の再送は毎回の入力トークンが履歴の長さに比例して増える。
 
 #### 制限（S1 時点）
 
-- 問い合わせごとに `claude` を起動する（最大 RSS 約 250 MB、一言応答 1.8 秒）。常駐は S4。
+- 問い合わせごとに `claude` を起動する（最大 RSS 約 250 MB、一言応答 1.8 秒）。常駐（S4）は見送り（Q12）。
 - `ChatResponse.usage` は `None`。既定の `chat` が `chat_with_history`（文字列）を経由して usage を捨てるため。トークン数は DEBUG ログ（`claude_cli: request usage`）に出す。渡すには `chat` の上書き（既定の XML 付加の複製）か、本家の既定の `chat` への小さなフックが要る。Q9 の決定（`chat` を上書きしない）を優先して S1 では見送った。
 - 温度は無視する（`claude` に対応する旗がない）。画像入力・ストリーミングは未対応。
 - Windows は本家の `acp_cli` と同じ作りだが、この環境ではビルドしていない。
@@ -331,6 +331,47 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 - 見直しが「Nothing to save.」を選ぶ場合の頻度、複数回の見直しでスキルが肥大・劣化するかは未検証（1 回のみ）。
 - 実際の `claude` で `<invoke>` 形式が 1 回目に出る条件の再現はできていない。
 
+#### 8.7 S5 の詳細（入れ替えと本家への PR の準備）
+
+実施日: 2026-12-03〜04。
+
+##### 入れ替え（Q6: (a)）
+
+| 項目 | 内容 |
+|---|---|
+| 置いた場所 | `~/.local/bin/zeroclaw`（`install -m 755`）。Homebrew 版 `/opt/homebrew/bin/zeroclaw` は残し、設定・データ（`/opt/homebrew/var/zeroclaw`）は変更していない |
+| PATH の優先 | ログインシェル（`zsh -lic 'which -a zeroclaw'`）で `~/.local/bin/zeroclaw`、`/opt/homebrew/bin/zeroclaw` の順。フォーク版が優先される。シェル設定は変更していない |
+| 版の見分け方 | `zeroclaw --version` が `zeroclaw 0.9.0 (ikotera-v0.4.0)` のように括弧内にタグを出す（ビルド時の `git describe` 由来。Homebrew 版は `(unknown)`）。`Cargo.toml` の版は 0.9.0 のまま。なお最初に入れたビルドは v0.4.0 のタグ時点（S5 の commit 前）で、`scripts/ikotera-install.sh` を使うと v0.5.0 の表示になる |
+| ビルド | `cargo build --release --bin zeroclaw`（`CARGO_PROFILE_RELEASE_STRIP=none`・`LTO=false`、macOS 27 の回避策）。既定の features（`agent-runtime`・`default-channels`・`acp-bridge`・`gateway`・`observability-prometheus`・`schema-export`）。**入っていないもの**: Web UI の資産（`web/dist` を作っていない。`zeroclaw status` の Web UI は `MISSING`。Homebrew 版も同じ）、`channels-full` 等の任意の channel |
+| 設定フォルダ | `~/.zeroclaw`（本家の既定）。Homebrew 版は `/opt/homebrew/var/zeroclaw`（Homebrew の場所を検出）。`zeroclaw status` の `Config:` 行で、互いに別であることを確認した。`~/.zeroclaw` には試験の残りの空のエージェントフォルダ（`agents/assistant` 等）と空の `data/` があったが、`config.toml` は無く、上書きしていない |
+| 日常用の設定 | `~/.zeroclaw/config.toml`: エージェント `main`、提供元 `claude_cli.default`、モデル `sonnet`（`claude --help` が `sonnet` 等のエイリアスを受けると表示）、`context_window = 200000`、`timeout_secs = 600`、`working_directory = ~/.zeroclaw/claude-cwd`（専用・権限 700）、リスクプロファイル `balanced`（supervised・workspace_only・sandbox 有効）、メモリ `sqlite`、`skill_creation`（`reflection_enabled`）と `skill_improvement` が有効。改善の `cooldown_secs`・`nudge_interval_iterations` は既定（3600 秒・10）のまま（§8.6: 1 ラウンドごとの見直しは試験用で、問い合わせが増える） |
+| スキルの git 管理 | `~/.zeroclaw/agents/main/workspace/skills/` で `git init`（ローカルのみ、remote なし）、空の初期 commit。記録は `scripts/ikotera-skills-snapshot.sh`（手動実行。launchd 等の常駐は作っていない）。戻し方は `docs/ikotera/usage.md`。常駐の自動 commit を足すなら利用者の確認が要る（提案: 使うたびの手動で足りる） |
+| 更新 | `scripts/ikotera-install.sh`（main を pull → release ビルド → install） |
+| 使い方メモ | [docs/ikotera/usage.md](docs/ikotera/usage.md) |
+
+##### 動作確認（利用者の日常設定、`claude` への問い合わせ 1 回）
+
+- `zeroclaw agent -a main -m "Reply with exactly: PONG"` → `PONG`、1.54 秒、最大 RSS 約 234 MB（233,799,680 B、`/usr/bin/time -l`、子の `claude` を含む）。`zeroclaw status` は提供元 `claude_cli.default`・モデル `sonnet`・メモリ `sqlite` を表示。
+- 注意: 日常用の設定でのスキル自動作成は、この確認では起きていない（道具 2 回の作業をしていないため。1 回の問い合わせで確認を済ませた）。
+
+##### 本家への PR のブランチ（作成はしていない。Q7）
+
+`upstream/master`（0907606a0）から関心事ごとに切り、`ikotera/zeroclaw` に push した。本家には push していない。
+
+| ブランチ | 含む commit | 検証（macOS 27、clippy 1.96.0） | 本文の下書き |
+|---|---|---|---|
+| `fix/skills-prompt-mode-tool-calls` | 9e5b0b05e（creator.rs のみ） | fmt OK、clippy OK、`skills::` 285 件成功 | [pr-drafts/fix-skills-prompt-mode-tool-calls.md](docs/ikotera/pr-drafts/fix-skills-prompt-mode-tool-calls.md) |
+| `fix/skills-review-prompt-mode-trigger` | e0aced1ea（review.rs のみ。rustfmt の修正を含む） | fmt OK（修正後）、clippy OK、`skills::` 285 件成功 | [pr-drafts/fix-skills-review-prompt-mode-trigger.md](docs/ikotera/pr-drafts/fix-skills-review-prompt-mode-trigger.md) |
+| `refactor/acp-cli-run-bounded-child` | 253cfb4d7 のうち `acp_cli/process.rs` の切り出しだけ | fmt OK、clippy OK、`acp` 40 件成功（5 件 ignored） | [pr-drafts/refactor-acp-cli-run-bounded-child.md](docs/ikotera/pr-drafts/refactor-acp-cli-run-bounded-child.md) |
+| `feat/providers-claude-cli` | 上の refactor の上に、253cfb4d7 の残り＋97bdf5e50（stacked: `Depends on` で refactor の PR を指す） | fmt OK、clippy OK、providers 2333 件・config 2101 件・api 347 件ほか全て成功 | [pr-drafts/feat-providers-claude-cli.md](docs/ikotera/pr-drafts/feat-providers-claude-cli.md) |
+
+- 分け方: 本家の 1 PR 1 関心事に従い、skills の 2 件は別ファイル・別の関心事なので別 PR（互いに依存しない）。`run_bounded_child` の切り出しは、挙動を変えないリファクタなので、先に出す前提 PR にして `claude_cli` の PR を stacked にした（本家が嫌がれば `feat` にまとめて出せる）。
+- 各ブランチで `git diff --stat upstream/master..<branch>` を確認し、PLAN.md・WISHLIST.md・`docs/ikotera`・`scripts/ikotera-*` を含まないこと、AI 署名フッター・`Co-authored-by` が無いことを確認した。`feat` の `protocol.rs` の doc コメントが `docs/ikotera/s0/...` を指していたので、PR ブランチ側だけ書き換えた（main には残る）。
+- 検証の修正: 検証で、main の `review.rs` のテスト（e0aced1ea）が `cargo fmt --check` に通らないことが分かり（S3 の記録の「fmt が通る」は不正確だった）、PR ブランチと main の両方で直した。
+- 関連 issue: 修正対象そのものの既存 issue は見つからなかった（`gh search issues`）。#12655（自動作成の抽出、closed。#12845 で修正済み）と #11332（経路の違う別の不具合）は Related として本文に記載。新機能の issue も無い（旧 `claude-code` 提供元の #3878 が closed）。
+- AI 支援の規範: 本家の規約（AGENTS.md、`contributing/how-to.md`、FND-005 / RFC #5615）は、AI 署名・`Co-authored-by` を付けず、人間の提出者が正確さと review 対応に責任を持つ、という形。下書きは署名なしで、AI 支援の明記は任意（テンプレートに欄なし）。
+- 利用者の確認事項: (1) `gh pr create` の前に、各下書きの本文を読み、「How I tested」の実測値と、本家に尋ねる点（Anthropic の規約上の位置づけ、usage が空）を確認する。(2) commit の author のメールアドレスは利用者の個人のもの（本家のプライバシー契約は「個人のメールを commit しない」）。必要なら GitHub の noreply アドレスで author を書き換えてから出す。(3) `feat` は約 2,250 行と大きいので、事前に feature issue で提案する方が通りやすい可能性がある（推測）。(4) CI は PR を出してからでないと確認できない。
+
 ---
 
 ## 9. 未決事項
@@ -346,14 +387,15 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | Q5 | 本家の AGENTS.md・CLAUDE.md | 本家のものをそのまま使う（テンプレートで上書きしない） |
 | Q8 | 接続方式 | B（公式 `claude` を `-p --input-format stream-json --output-format stream-json --verbose` で常駐・直接起動）。A（ACP アダプター）は不採用、将来の拡張として残す（利用者の決定 2026-12-03） |
 | Q9 | 道具呼び出し | (1) 文章内 XML。本家の既定の `ModelProvider::chat` を上書きしない。MCP 方式は不採用（利用者の決定 2026-12-03） |
+| Q6 | 入れ替え先（S5） | (a) に決定（利用者、2026-12-03）。`~/.local/bin/zeroclaw` に置き、Homebrew 版（`/opt/homebrew/bin/zeroclaw`、設定 `/opt/homebrew/var/zeroclaw`）は消さずに残す。Homebrew 版の設定・データは変更しない |
+| Q7 | 本家に PR を出すか | 出す方向（利用者、2026-12-03）。ただし利用者が本文を確認してから。S5 ではブランチを `ikotera/zeroclaw` に push し、本文の下書き（`docs/ikotera/pr-drafts/`）を作るところまで。`gh pr create` は未実行 |
+| Q12 | S4（セッションの使い回し）をやるか | 見送り（利用者、2026-12-03）。理由: S0 の計測で短縮は起動の約 0.7 秒だけ。問い合わせごとに `claude` を終了する今の作りは待機中の負荷がゼロで、常駐させると待機中の CPU が §11.1 の上限（10 秒で 0.1 秒未満）を超える（常駐 `claude` は 10 秒で約 0.18 秒） |
 | Q10 | 提供元の名前 | `claude_cli`（別名 `claude-cli`）。`claude-code` は本家が anthropic の別名として使用済み（利用者の決定 2026-12-03） |
 
 ### 9.2 未決
 
 | ID | 論点 | 選択肢 | AI の推奨 |
 |---|---|---|---|
-| Q6 | 入れ替え先（S5） | (a) `~/.local/bin/zeroclaw` に置き、Homebrew 版より PATH で優先 (b) Homebrew 版をアンインストールして置き換え | (a)。Homebrew 版を残しておけば戻せる |
-| Q7 | 本家に PR を出すか | 出す／出さない | 出す。フォークの保守を減らせる。出す前に利用者が確認する |
 | Q11 | `ChatResponse.usage` を載せる方法（§8.5） | (a) `claude_cli` で `chat` を上書き（Q9 の決定に反する。既定の XML 付加の複製が要る） (b) 本家の `ModelProvider` に `chat_with_history_usage`（既定は usage なし）を足し、既定の `chat` から呼ぶ（本家への別 PR） (c) 載せない（DEBUG ログで足りる） | (c) を当面維持。課金・予算の計測が必要になったら (b) を本家に提案 |
 
 ---
@@ -367,6 +409,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
 | ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
 | ikotera-v0.4.0 | 2026-12-03 | S3 完了。スキルの自動作成の取りこぼし（`<invoke>` 形式）と自動改善の不発火（`[Tool results]`）を本家側で修正し、`claude_cli` で自動作成・自動改善が走ることを実機で確認。取り消しの可否・品質の所見・計測を記録。詳細は §8.6 |
+| ikotera-v0.5.0 | 2026-12-04 | S5 完了。`~/.local/bin/zeroclaw` への入れ替え、日常用の設定、スキルの git 管理、使い方メモ・更新スクリプト、本家への PR 用の 4 ブランチ（作成はしていない）と本文の下書き。S4 は見送り（Q12）。詳細は §8.7 |
 
 ---
 
@@ -400,6 +443,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S3 実機: 自動作成（reflection）の追加コスト | haiku、道具 2 回の作業（3 回の問い合わせ）の後 | 追加の問い合わせ 1 回、作業のみ 約 5 秒 → 作成込み 9.89 秒、最大 RSS 約 252 MB |
 | 2026-12-03 | S3 実機: 自動改善（見直し fork） | haiku、`cooldown_secs = 0`・`nudge_interval_iterations = 1`、メイン 3 回 + 見直し 3 回（`skill_view` → `skill_manage patch` → 終了） | 追加の問い合わせ 3 回、合計 17.15 秒、最大 RSS 約 252 MB（逐次のため増えない） |
 | 2026-12-03 | S2 実機: 3 ターン（約 90 KB を 3 回） | `context_window = 200000`、問い合わせ 6 回 | 11.5 秒、最大 RSS 約 251 MB、入力トークン 約 21,200 → 約 51,500（横ばい）、トリムなし |
+| 2026-12-04 | S5 実機: 日常設定（`sonnet`、`context_window = 200000`）での一言応答 | release ビルド（LTO なし）、`claude` 2.1.311、`zeroclaw agent -a main -m PONG`、問い合わせ 1 回 | 1.54 秒、最大 RSS 約 234 MB（`/usr/bin/time -l`、子を含む） |
 
 ---
 
@@ -424,6 +468,9 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | 本家の自動改善の発火条件（`role == "tool"` の数）は、ネイティブ道具呼び出し前提で、XML 方式の提供元では常に 0。新しい提供元を足したら、スキル作成・見直しの発火条件が履歴の形に依存していないかを確かめる | S3 | 候補 |
 | 2026-12-03 | 自動作成スキルの名前は依頼文の先頭 64 文字の slug で、モデルの `name:` は上書きされる。重複排除の埋め込みはループから `None` で渡るため働かない。自動改善は書き換え前の版を残さないので、`skills/` を git 管理するのが取り消しの前提 | S3 | 候補 |
 | 2026-12-03 | clippy 1.96.0 は `zeroclaw-infra` の既存コードで `nonminimal_bool` の警告を出し、`-D warnings` が全体では通らない（本家 master の既存の問題） | S1 | 候補 |
+| 2026-12-04 | 本家への PR を出すとき、1 つの機能の前提になる挙動不変のリファクタは別 PR にして stacked にする（本家の 1 PR 1 関心事）。PR 用ブランチは、PLAN.md・個人用の文書への参照を doc コメントに残さない（上流に無いパスを指す） | S5 | 候補 |
+| 2026-12-04 | 「fmt・clippy が通った」と書いた記録でも、後から別のブランチで確かめると通らないことがある（S3 の review.rs のテスト）。PR 用ブランチは切った後に必ず fmt・clippy・テストを再実行する | S5 | 候補 |
+| 2026-12-04 | 常駐化（S4）は、計測値（短縮 0.7 秒 vs 待機中の CPU が上限超え）で見送りを判断できた。省資源が方針のツールでは、速さの改善より待機負荷の方を優先して判断する | S4 | 候補 |
 
 ---
 
@@ -437,3 +484,4 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S2 完了（ikotera-v0.3.0）。§8.5 を追加し、§3・§7.3・§8.2・§9.2（Q11）・§10・§11.2・§12 を更新 |
 | 2026-12-03 | S0 完了。利用者が方式 B・XML・`claude_cli` を決定（Q8〜Q10）、§1.3・§4.2・§8.2・§10 を更新 |
 | 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
+| 2026-12-04 | S4 見送り（Q12）、S5 完了（ikotera-v0.5.0）。§8.7 を追加し、§8.2・§9（Q6・Q7 を決定済みに、Q12 追加）・§10・§11.2・§12 を更新。入れ替え先 `~/.local/bin/zeroclaw`、日常設定、スキルの git 管理、PR 用 4 ブランチと本文の下書き |
