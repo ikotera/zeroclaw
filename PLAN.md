@@ -1,7 +1,7 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S0（接続方式の試作と計測）に着手
+- 状態: S0（接続方式の試作と計測）作業中（計測済み・決定待ち）。記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
 - 現在の版: 未発行（S0 完了で `ikotera-v0.1.0`。§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
@@ -30,8 +30,8 @@ Hermes のように使うほどスキルを作り・直していく常駐エー�
 
 | 候補 | 判定 | 理由 |
 |---|---|---|
-| A. ACP: `claude-agent-acp`（Node.js のアダプター）を `acp_cli` で起動 | S0 で計測して決める | 本家の Grok・Antigravity と同じ型で、PR が通りやすい。Node.js のアダプターの分だけ重い（未計測） |
-| B. `claude` を stream-json の双方向モードで直接起動 | S0 で計測して決める | Node.js のアダプターが要らず軽い見込み。本家に同じ型が無く、プロトコルを自前で持つ |
+| A. ACP: `claude-agent-acp`（Node.js のアダプター）を `acp_cli` で起動 | S0 の推奨: 採らない（決定は利用者の確認後） | 動く。道具の無効化・権限拒否・MCP 受け渡しも可。ただし最大 RSS 約 380〜545 MB（B の約 1.6〜2.3 倍）、プロセスが 2〜5 個、設定の遮断が多層（`settingSources`・`settings`・`tools`・`systemPrompt`（最上位の位置でないと効かない）・モード・配信方式）で、漏れると 52,000 トークンの既定プロンプトや Remote Control の公開が混ざる。既定のモード `auto` では組み込みの Bash の `echo` や MCP の道具が確認なしで実行される。公式 `claude` 2.1.311 では `settingsDelivery: "argv"` 等の回避が要る。実測は [S0 記録](docs/ikotera/s0/README.md) |
+| B. `claude` を stream-json の双方向モードで直接起動 | S0 の推奨: 採る（決定は利用者の確認後） | 動く。最大 RSS 約 235 MB（A の約 6 割）、1 プロセス、起動から最初の応答 1.65 秒、2 回目以降約 1 秒、1 回の入力約 600 トークン（`--system-prompt` 置き換え時）。`--tools ""`・`--setting-sources ""`・`--strict-mcp-config`・`--permission-mode dontAsk`・`--system-prompt` の旗だけで締まり、結果が `system/init` で確認できる。欠点: 本家に同じ型が無くプロトコル（1 行 1 JSON）を自前で持つ。`acp_cli` のプロセス管理・環境変数の許可リストは再利用できる |
 | C. OpenAI 互換の中継（claude-code-api-rs） | 不採用 | 試験1で動いたが、毎回 `claude` を起動し、道具の呼び出しを推測で変換する。既定値も危険（`0.0.0.0`、全道具＋権限確認なし） |
 | D. `claude setup-token` を `anthropic` 提供元に保存 | 不採用 | Anthropic の規約（他社製ツールがログイン情報を保存・中継することを認めない）に触れる |
 
@@ -75,8 +75,9 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 ### 4.2 道具の呼び出し
 
-- 決定: S0 で決める。候補は (1) 本家の ACP 提供元と同じく、文章の中の道具呼び出し（XML）を ZeroClaw が解釈する、(2) ZeroClaw の道具を MCP サーバーとして Claude Code に渡す。
-- 決定理由: 未定。(1) は本家の既存の型で小さく作れる。(2) は Claude 本来の道具呼び出しを使えるが、道具の実行が Claude Code 側のターンに入り、ZeroClaw の承認・記録の仕組みとの関係を整理する必要がある。
+- S0 の推奨: (1) 文章内の XML（`<tool_call>` + JSON）を ZeroClaw が解釈する（決定は利用者の確認後）。提供元は `chat` を上書きせず、本家の既定の `ModelProvider::chat` に XML の道具説明を足させる。なお本家の Grok・Antigravity は `chat` を上書きして道具を捨てる「チャット専用」で、同じ型では道具が使えない。
+- 推奨の理由: (1) は承認・tool receipts・スキル自動作成（`extract_tool_calls_from_history` が XML を数える）が本家の既存経路で働く。Claude（haiku）は A・B 合わせて 6 回の試験ですべて形式を守った（日本語・引用符入りの引数、2 件同時呼び出しを含む）。(2) の MCP は A・B とも動くが、道具の実行が Claude Code 側で完結し、ZeroClaw の承認・記録・履歴を通らず、スキル自動作成の前提（道具呼び出し 2 回以上）が成立しない。将来の拡張に回す。
+- 課題: 本家の one-shot は最後のメッセージしか渡さない。`<tool_result>` を含む履歴を渡す方法（履歴の再送か、常駐セッションへの差分送信）は S1・S4 で設計する。提供元の名前は `claude_cli`（別名 `claude-cli`）を推奨。`claude-code` は本家が既に `anthropic` への別名として使っている。
 
 ---
 
@@ -97,10 +98,10 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | 項目 | 確認方法 |
 |---|---|
-| `claude-agent-acp` の ACP メッセージの形（`initialize`・`session/new`・`session/prompt`・権限の要求） | S0 の試作で実際のメッセージを記録する |
-| 組み込みの道具を無効にできるか（ACP 経由・直接起動のそれぞれ） | S0 |
-| 待機中・問い合わせ中の RSS と CPU、応答時間、トークン量（方式 A と B） | S0 で `/usr/bin/time -l` と `ps` で計測 |
-| ZeroClaw の文章内の道具呼び出し（XML）を Claude が守るか | S0 で数回試す |
+| `claude-agent-acp` の ACP メッセージの形（`initialize`・`session/new`・`session/prompt`・権限の要求） | S0 の試作で実際のメッセージを記録する。**確認済み（2026-12-03）**: [acp-messages.md](docs/ikotera/s0/acp-messages.md)。`authMethods` は空で `authenticate` 不要。`session/request_permission` は `allow_once`・`allow_always`・`reject_once` を提示し、`reject` で拒否できた。既定のモード `auto` では確認自体が出ない場合がある |
+| 組み込みの道具を無効にできるか（ACP 経由・直接起動のそれぞれ） | S0。**確認済み**: A は `session/new` の `_meta.claudeCode.options.tools: []`（モデルに聞くと `NONE`）、B は `--tools ""`（`system/init` の `tools` が `[]`）。利用者の設定の遮断は、A は `settingSources: []` に加え `settings: {remoteControlAtStartup: false}` と最上位の `systemPrompt`（`mode: override`）が必要、B は `--setting-sources "" --strict-mcp-config --system-prompt` で足りる |
+| 待機中・問い合わせ中の RSS と CPU、応答時間、トークン量（方式 A と B） | S0 で `/usr/bin/time -l` と `ps` で計測。**確認済み（haiku、各条件 1〜数回）**: §11.2 と [S0 記録](docs/ikotera/s0/README.md)。待機 10 秒の CPU は A 0.21〜0.24 秒・B 0.18 秒で、どちらも常駐中の `claude` は §11.1 の上限（0.1 秒未満）を超える。常駐は使うときだけ・アイドルで終了にする（S4） |
+| ZeroClaw の文章内の道具呼び出し（XML）を Claude が守るか | S0 で数回試す。**確認済み**: 6 回中 6 回守った（haiku）。本家のパーサーには未通過（S1 の単体テストで確認） |
 | スキルの自動改善がこの提供元で動くか | S3 |
 
 ---
@@ -138,7 +139,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | Step | 内容 | 主な要望 | 完了条件 | 版 |
 |---|---|---|---|---|
-| S0 | 接続方式 A・B の試作（scratch）と計測。実際のメッセージの記録。道具呼び出しの方式の決定 | R-002 | §11 に計測値、§1.3・§4.2 を確定、記録したメッセージを `docs/ikotera/s0/` に置く | ikotera-v0.1.0 |
+| S0 | 接続方式 A・B の試作（scratch）と計測。実際のメッセージの記録。道具呼び出しの方式の決定。**作業中（計測済み・決定待ち）** | R-002 | §11 に計測値、§1.3・§4.2 を確定、記録したメッセージを `docs/ikotera/s0/` に置く | ikotera-v0.1.0 |
 | S1 | 提供元のコア: 設定の型、起動、1回の会話、取り消し、エラーの扱い。記録したメッセージでの単体テスト | R-002 | `cargo test -p zeroclaw-providers` が通る | ikotera-v0.2.0 |
 | S2 | 道具の呼び出しと安全策（組み込みの道具の無効化、権限の拒否、環境変数の許可リスト） | R-002 | 単体テストと、本物の Claude での結合テスト（`#[ignore]`）を1回通す | ikotera-v0.3.0 |
 | S3 | スキルの自動作成・自動改善をこの提供元で通す。計測 | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
@@ -200,6 +201,10 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | ZeroClaw 単体の1ターン | v0.9.0、ChatGPT（Codex）接続 | 最大 RSS 約 38 MB、CPU 約 0.35 秒 |
 | 2026-12-03 | `claude -p` 1回 | Claude Code 2.1.311、haiku | 最大 RSS 約 370 MB、CPU 約 2.6 秒、4.6 秒 |
 | 2026-12-03 | 中継（試験1）経由の道具2回の作業 | master 0907606、claude-code-api-rs 改変版 | 問い合わせ4〜5回、16〜38 秒。スキルの自動作成を確認 |
+| 2026-12-03 | S0 方式 A（ACP）の RSS | claude-agent-acp 0.114.0、公式 claude 2.1.311、haiku、道具なし、プロセスツリー合計 | アダプター起動 0.5 秒後 約 120 MB、`session/new` 後 約 260〜310 MB、問い合わせ中の最大 約 380〜405 MB（XML 試験の実行で 546 MB、最大 5 プロセス） |
+| 2026-12-03 | S0 方式 A の CPU・時間・トークン | 同上 | 待機 10 秒の CPU +0.21〜0.24 秒、累積 約 1.7 秒（2 回後）、`session/new` 0.44 秒、応答 0.9 / 1.2 秒。1 回目の入力 約 580 トークン（最上位 `systemPrompt` 置き換え時。既定のプリセットは約 52,400） |
+| 2026-12-03 | S0 方式 B（stream-json）の RSS | 公式 claude 2.1.311、haiku、`--tools ""`、1 プロセス | 起動 0.5 秒後 約 196 MB、最大 約 223〜238 MB（MCP を渡すと約 270 MB、2 プロセス） |
+| 2026-12-03 | S0 方式 B の CPU・時間・トークン | 同上 | 待機 10 秒の CPU +0.18 秒、累積 0.59 秒（1 回後）→ 0.70 秒（2 回後）。起動から最初の応答 1.65 秒、2 回目以降 約 0.9〜1.0 秒。1 回の入力 約 575 トークン（`--system-prompt` 置き換え時） |
 
 ---
 
@@ -209,6 +214,10 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|---|---|
 | 2026-12-03 | macOS 27 では、strip した proc-macro の dylib が `mis-aligned LINKEDIT string pool` で読み込めず Rust のビルドが落ちる。`CARGO_PROFILE_RELEASE_STRIP=none` で回避 | 試験1 | 候補 |
 | 2026-12-03 | OpenAI 互換の中継で Claude Code をつなぐ方式は、毎回の起動（約 370 MB・2 秒）と道具呼び出しの推測変換が支配的で、本体の軽さが活きない | 試験1 | 候補 |
+| 2026-12-03 | `claude-agent-acp` は既定のモード（`auto`）で組み込みの Bash（`echo`）や MCP の道具を確認なしで実行し、`default` でも読み取りだけのコマンドは確認しない。権限の拒否だけに頼らず、道具の無効化（`tools: []`）を主にする | S0 | 候補 |
+| 2026-12-03 | Claude Code のシステムプロンプトは置き換えで約 52,000 → 約 600 トークンに下がる（A は最上位の `systemPrompt`、B は `--system-prompt`）。Claude Code 経由の「重さ」の大半は既定のプロンプトで、置き換えると設定・道具の遮断も含め 1 回あたりの負荷が大きく下がる | S0 | 候補 |
+| 2026-12-03 | 本家の `claude-code` は既に `anthropic` への別名。新しい提供元の名前には使えない。Grok・Antigravity の提供元は `chat` を上書きして道具を捨てており、上書きしなければ既定の `chat` が XML の道具説明を足してくれる | S0 | 候補 |
+| 2026-12-03 | `remoteControlAtStartup` が有効な環境では、ACP 経由の Claude セッションに Remote Control が自動で接続され、claude.ai 上にセッションが公開される。ACP で使うときは `settings` で明示的に切る | S0 | 候補 |
 | 2026-12-03 | Codex の `auth.json` を他のツールに取り込むと、認証の更新で片方がログアウトされる恐れがある。別にログインするのが安全 | 準備 | 候補 |
 
 ---
@@ -218,3 +227,4 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 日付 | 内容 |
 |---|---|
 | 2026-12-03 | 初版作成 |
+| 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
