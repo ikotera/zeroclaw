@@ -113,6 +113,57 @@ sessions, no native ZeroClaw tool calls, no token usage, temperatures `0.7` or
 `1.0` only, and `timeout_secs` clamped to one hour. Alias `vision = true` sends
 ACP image blocks; `agy acp` advertises `promptCapabilities.image = true`.
 
+### Claude Code CLI: slot `claude_cli`
+
+Runs the official `claude` binary in headless streaming mode
+(`claude -p --input-format stream-json --output-format stream-json --verbose`)
+under your own Claude Code login. ZeroClaw never stores, reads, or forwards
+Claude credentials: sign in once by running `claude`. The alias takes no
+`api_key` (validation rejects one), and `ANTHROPIC_*` / `CLAUDE_*` names are
+rejected in `env_passthrough`. The alias `claude-cli` is accepted as a synonym;
+`claude-code` is already an alias of the `anthropic` slot and is not reused.
+
+```toml
+[providers.models.claude_cli.default]
+model = "sonnet"            # any `claude --model` value; "default" omits the flag
+working_directory = "/srv/zeroclaw/claude-cwd"
+# binary_path = "/opt/homebrew/bin/claude"   # default: `claude` on PATH
+# env_passthrough = []                       # default: empty
+# timeout_secs = 600                         # default 600, clamped to 3600
+
+[agents.default]
+model_provider = "claude_cli.default"
+```
+
+`working_directory` is required, absolute, and must exist. Claude Code keeps
+settings and memory per directory, so give the alias its own empty directory.
+
+**Fixed lock-down.** Every request starts `claude` with `--tools ""`,
+`--permission-mode dontAsk`, `--setting-sources ""`, `--strict-mcp-config` (no
+MCP servers), `--no-session-persistence`, and `--system-prompt` set to
+ZeroClaw's own prompt (this replaces Claude Code's default prompt of roughly
+50,000 tokens). None of these are configurable. The first `system/init` frame
+must report no tools, no MCP servers, and the `dontAsk` mode; otherwise the
+request fails closed. A `tool_use` block, a permission denial, or an error
+`result` also fail the request. The child environment is cleared and only
+process-runtime variables plus `env_passthrough` names are forwarded. Frames,
+total stdout, and assistant text are size-bounded, and the process group is
+killed on success, failure, timeout, or cancellation. Child stderr and raw
+frames never appear in errors or logs.
+
+**Tools.** ZeroClaw tools use the text protocol: the default `chat`
+implementation appends the XML tool instructions to the system prompt and the
+agent loop parses `<tool_call>` blocks from the reply. Claude Code's own tools
+stay disabled.
+
+**Limits.** One `claude` process per request (no session reuse yet). A
+multi-message history is sent as a single user message holding a transcript.
+`ChatResponse.usage` is empty because the default `chat` drops usage (token
+counts are logged at DEBUG). Temperature is ignored. The system prompt is
+passed in argv, so it is visible to local process listings and is capped at
+120,000 bytes. Image input is not supported. Validated against Claude Code
+`2.1.311`; treat CLI upgrades as a compatibility change.
+
 ### Grok Build CLI: slot `grok_cli`
 
 Shells out to the Grok Build CLI through the documented **`grok agent stdio`**

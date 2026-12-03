@@ -15,6 +15,8 @@ disable Grok's active OS sandbox or override its deny rules. Other permission
 modes remain fail closed. See
 [Catalog → Grok Build CLI](../providers/catalog.md#grok-build-cli-slot-grok_cli).
 
+The `claude_cli` provider follows the same rule: it starts `claude` with built-in tools disabled (`--tools ""`), `--permission-mode dontAsk`, no Claude Code settings, and no MCP servers, and refuses the request if `system/init` reports anything else. See [Catalog → Claude Code CLI](../providers/catalog.md#claude-code-cli-slot-claude_cli).
+
 `sandbox_enabled = false` (or `sandbox_backend = "none"`) disables the
 profile's additional OS-level sandbox wrapper. Under the native runtime, that
 leaves tools without an OS sandbox. Under `[runtime] kind = "docker"`, the
