@@ -264,6 +264,7 @@ pub enum ModelProviderKind {
     Gemini,
     GrokCli,
     AntigravityCli,
+    ClaudeCli,
     GoogleAi,
     Mistral,
     Groq,
