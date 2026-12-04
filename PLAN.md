@@ -388,7 +388,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | Q8 | 接続方式 | B（公式 `claude` を `-p --input-format stream-json --output-format stream-json --verbose` で常駐・直接起動）。A（ACP アダプター）は不採用、将来の拡張として残す（利用者の決定 2026-12-03） |
 | Q9 | 道具呼び出し | (1) 文章内 XML。本家の既定の `ModelProvider::chat` を上書きしない。MCP 方式は不採用（利用者の決定 2026-12-03） |
 | Q6 | 入れ替え先（S5） | (a) に決定（利用者、2026-12-03）。`~/.local/bin/zeroclaw` に置き、Homebrew 版（`/opt/homebrew/bin/zeroclaw`、設定 `/opt/homebrew/var/zeroclaw`）は消さずに残す。Homebrew 版の設定・データは変更しない |
-| Q7 | 本家に PR を出すか | 出す方向（利用者、2026-12-03）。ただし利用者が本文を確認してから。S5 ではブランチを `ikotera/zeroclaw` に push し、本文の下書き（`docs/ikotera/pr-drafts/`）を作るところまで。`gh pr create` は未実行 |
+| Q7 | 本家に PR を出すか | スキルの不具合の修正2件だけを出す（利用者、2026-12-04）。#13008（`fix/skills-prompt-mode-tool-calls`）・#13009（`fix/skills-review-prompt-mode-trigger`）。commit のメールは noreply に書き換え、最新の upstream/master に載せ直して `skills::` 285 件成功を確認。`claude_cli`（`refactor/acp-cli-run-bounded-child`・`feat/providers-claude-cli`）は出さずフォークで持つ。2件が取り込まれたら main から該当 commit を外す |
 | Q12 | S4（セッションの使い回し）をやるか | 見送り（利用者、2026-12-03）。理由: S0 の計測で短縮は起動の約 0.7 秒だけ。問い合わせごとに `claude` を終了する今の作りは待機中の負荷がゼロで、常駐させると待機中の CPU が §11.1 の上限（10 秒で 0.1 秒未満）を超える（常駐 `claude` は 10 秒で約 0.18 秒） |
 | Q10 | 提供元の名前 | `claude_cli`（別名 `claude-cli`）。`claude-code` は本家が anthropic の別名として使用済み（利用者の決定 2026-12-03） |
 
@@ -485,3 +485,4 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S0 完了。利用者が方式 B・XML・`claude_cli` を決定（Q8〜Q10）、§1.3・§4.2・§8.2・§10 を更新 |
 | 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
 | 2026-12-04 | S4 見送り（Q12）、S5 完了（ikotera-v0.5.0）。§8.7 を追加し、§8.2・§9（Q6・Q7 を決定済みに、Q12 追加）・§10・§11.2・§12 を更新。入れ替え先 `~/.local/bin/zeroclaw`、日常設定、スキルの git 管理、PR 用 4 ブランチと本文の下書き |
+| 2026-12-04 | 本家に PR #13008・#13009 を作成（§9.1 Q7 を更新）。`claude_cli` は出さない |
