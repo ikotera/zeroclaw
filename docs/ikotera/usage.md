@@ -67,7 +67,7 @@ scripts/ikotera-install.sh                     # main を pull → release ビ�
 
 - ビルドは macOS 27 の回避策（`CARGO_PROFILE_RELEASE_STRIP=none`）と LTO オフを自動で付ける。初回は十数分以上かかる。ビルドの出力先を分けたいときは `CARGO_TARGET_DIR` を指定する。
 - `--no-pull` を付けると pull を省く。
-- 入っていない機能: Web UI（dashboard）の資産。`web/dist` を作っていないので `zeroclaw status` の Web UI は `MISSING`（Homebrew 版も同じ）。
+- Web の管理画面（dashboard）: `scripts/ikotera-install.sh` が `cargo web build` でビルドし、ゲートウェイが自動で探す `~/Library/Application Support/zeroclaw/web/dist` に置く（`ZEROCLAW_SKIP_WEB=1` で省略）。使うときは `zeroclaw gateway start` を起動したまま、ブラウザで `http://127.0.0.1:42617/` を開き、`zeroclaw gateway get-paircode` で表示されるペアリングコードを入力する。管理画面からの会話では、スキルの自動作成・自動改善は動かない（#11332）。
 
 ## 注意
 

@@ -27,3 +27,18 @@ bin="${CARGO_TARGET_DIR:-$repo/target}/release/zeroclaw"
 mkdir -p "$dest"
 install -m 755 "$bin" "$dest/zeroclaw"
 "$dest/zeroclaw" --version
+
+# Web dashboard: build the frontend and place it where the gateway auto-detects it
+# (dirs::data_local_dir()/zeroclaw/web/dist, i.e. ~/Library/Application Support on macOS).
+# Skip with ZEROCLAW_SKIP_WEB=1.
+if [ "${ZEROCLAW_SKIP_WEB:-0}" != "1" ]; then
+    cargo web build
+    case "$(uname -s)" in
+        Darwin) web_dest="$HOME/Library/Application Support/zeroclaw/web" ;;
+        *) web_dest="${XDG_DATA_HOME:-$HOME/.local/share}/zeroclaw/web" ;;
+    esac
+    mkdir -p "$web_dest"
+    rm -rf "$web_dest/dist"
+    cp -R "$repo/web/dist" "$web_dest/dist"
+    echo "web dashboard installed: $web_dest/dist"
+fi
