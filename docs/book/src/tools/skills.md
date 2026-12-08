@@ -316,7 +316,7 @@ Because reflection forwards turn content to the model provider, the task, the to
 
 ## Skill improvement
 
-The `[skills.skill_improvement]` background review fork runs after a turn that used at least `nudge_interval_iterations` tool rounds. It sees only `skills_list`, `skill_view`, and `skill_manage`, and may patch a skill, add a support file, create a class-level skill, or archive one. The CLI (`zeroclaw agent -m`) runs it after a single-shot turn.
+The `[skills.skill_improvement]` background review fork runs after a turn that used at least `nudge_interval_iterations` tool rounds. It sees only `skills_list`, `skill_view`, and `skill_manage`, and may patch a skill, add a support file, create a class-level skill, or archive one. The CLI (`zeroclaw agent -m`) and gateway chat (`/ws/chat`) turns run it; on the gateway it runs in the background after the reply is sent, at most one learning run per process at a time.
 
 ```toml
 [skills.skill_improvement]

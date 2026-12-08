@@ -2612,74 +2612,22 @@ async fn run_inner(
 
             // After successful multi-step execution, attempt autonomous skill creation.
             // Skills are native work: a supplied-only registry never writes them.
-            if construction == crate::composition::RegistryConstruction::NativeCompat
-                && config.skills.skill_creation.enabled
-            {
-                let tool_calls = crate::skills::creator::extract_tool_calls_from_history(&history);
-                if tool_calls.len() >= 2 {
-                    let creator = crate::skills::creator::SkillCreator::new(
-                        config.agent_workspace_dir(agent_alias),
-                        config.skills.skill_creation.clone(),
-                    );
-                    // Opt-in reflection synthesizes a `SKILL.md` from a bounded
-                    // slice of the execution; it falls back to `SKILL.toml`
-                    // internally when the provider call or its output is
-                    // unusable. Default path stays the deterministic generator.
-                    let creation_result = if config.skills.skill_creation.reflection_enabled {
-                        TOOL_LOOP_COST_TRACKING_CONTEXT
-                            .scope(
-                                cost_tracking_context.clone(),
-                                creator.create_from_execution_reflected(
-                                    &msg,
-                                    &tool_calls,
-                                    &response,
-                                    None,
-                                    &provider_name,
-                                    model_provider.as_ref(),
-                                    &model_name,
-                                ),
-                            )
-                            .await
-                    } else {
-                        creator.create_from_execution(&msg, &tool_calls, None).await
-                    };
-                    match creation_result {
-                        Ok(Some(slug)) => {
-                            ::zeroclaw_log::record!(
-                                INFO,
-                                ::zeroclaw_log::Event::new(
-                                    module_path!(),
-                                    ::zeroclaw_log::Action::Register
-                                )
-                                .with_category(::zeroclaw_log::EventCategory::Agent)
-                                .with_attrs(::serde_json::json!({"slug": slug})),
-                                "Auto-created skill from execution"
-                            );
-                        }
-                        Ok(None) => {
-                            ::zeroclaw_log::record!(
-                                DEBUG,
-                                ::zeroclaw_log::Event::new(
-                                    module_path!(),
-                                    ::zeroclaw_log::Action::Skip
-                                )
-                                .with_category(::zeroclaw_log::EventCategory::Agent),
-                                "Skill creation skipped (duplicate or disabled)"
-                            );
-                        }
-                        Err(e) => ::zeroclaw_log::record!(
-                            WARN,
-                            ::zeroclaw_log::Event::new(
-                                module_path!(),
-                                ::zeroclaw_log::Action::Fail
-                            )
-                            .with_category(::zeroclaw_log::EventCategory::Agent)
-                            .with_outcome(::zeroclaw_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
-                            "Skill creation failed"
+            if construction == crate::composition::RegistryConstruction::NativeCompat {
+                TOOL_LOOP_COST_TRACKING_CONTEXT
+                    .scope(
+                        cost_tracking_context.clone(),
+                        crate::skills::post_turn::create_skill_from_turn(
+                            &config,
+                            agent_alias,
+                            &msg,
+                            &history,
+                            &response,
+                            model_provider.as_ref(),
+                            &provider_name,
+                            &model_name,
                         ),
-                    }
-                }
+                    )
+                    .await;
             }
             // Emit the user-visible response before any background work so the
             // skill-review fork can never delay the user's answer.
@@ -2690,37 +2638,21 @@ async fn run_inner(
             observer.record_event(&ObserverEvent::TurnComplete);
 
             // The review builds native skill tools, so it shares the gate above.
-            if construction == crate::composition::RegistryConstruction::NativeCompat
-                && config.skills.skill_improvement.enabled
-            {
-                let review_workspace = config.agent_workspace_dir(agent_alias);
-                let review_config = config.skills.skill_improvement.clone();
-                let failed_slugs: Vec<String> =
-                    crate::skills::improver::extract_skill_executions_from_history(&history)
-                        .into_iter()
-                        .filter_map(|(slug, ok)| if ok { None } else { Some(slug) })
-                        .collect();
+            if construction == crate::composition::RegistryConstruction::NativeCompat {
                 TOOL_LOOP_COST_TRACKING_CONTEXT
                     .scope(
                         cost_tracking_context.clone(),
-                        crate::skills::review::maybe_run_skill_review(
-                            Some(&config),
-                            review_workspace,
-                            review_config,
-                            config.skills.allow_scripts,
+                        crate::skills::post_turn::review_skills_after_turn(
+                            &config,
+                            agent_alias,
                             history.clone(),
-                            failed_slugs,
                             model_provider.as_ref(),
                             &provider_name,
                             &model_name,
                             effective_temperature,
                             observer.as_ref(),
-                            &config.multimodal,
-                            &config.pacing,
                             agent.resolved.max_tool_result_chars,
                             agent.resolved.effective_context_budget(),
-                            None, // cancellation_token — no parent token in single-shot run
-                            Some(agent_alias),
                             Some(&bound_capabilities),
                         ),
                     )
@@ -26256,9 +26188,71 @@ mod capability_entry_point_tests {
     /// chats, tool executions, generated skills visible to the selected agent).
     async fn run_skill_hook_turn(native: bool, native_calls: bool) -> (usize, usize, usize) {
         let tmp = tempfile::TempDir::new().unwrap();
+        let config = skill_hook_config(tmp.path());
+        let chats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capabilities = skill_hook_capabilities(&chats, &executions, native, native_calls);
+
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            super::run_with_capabilities(
+                config.clone(),
+                capabilities,
+                None,
+                "skill-agent",
+                Some("probe the supplied tool twice".to_owned()),
+                None,
+                None,
+                None,
+                Vec::new(),
+                false,
+                None,
+                None,
+                TurnOrigin::Interactive,
+                super::AgentRunOverrides::default(),
+            ),
+        )
+        .await
+        .expect("bounded skill hook turn")
+        .expect("the supplied provider serves the turn");
+        assert_eq!(reply, SKILL_HOOK_REPLY);
+        assert_eq!(skill_files(&config.data_dir.join("skills")), 0);
+        (
+            chats.load(std::sync::atomic::Ordering::SeqCst),
+            executions.load(std::sync::atomic::Ordering::SeqCst),
+            crate::skills::load_skills_for_agent_from_config(&config, "skill-agent")
+                .iter()
+                .filter(|skill| skill.name == "probe-the-supplied-tool-twice")
+                .count(),
+        )
+    }
+
+    fn skill_hook_capabilities(
+        chats: &Arc<std::sync::atomic::AtomicUsize>,
+        executions: &Arc<std::sync::atomic::AtomicUsize>,
+        native: bool,
+        native_calls: bool,
+    ) -> crate::composition::RuntimeCapabilities {
+        let mut capabilities = recording_capabilities(
+            Arc::new(RecordingProviders::default()),
+            Arc::new(RecordingMemory::default()),
+            Arc::new(SkillProbeTools {
+                executions: Arc::clone(executions),
+                native,
+            }),
+        );
+        capabilities.providers = Arc::new(SkillHookProviders(Arc::clone(chats), native_calls));
+        capabilities
+    }
+
+    /// Config for the skill-hook turns: creation (deterministic) and review
+    /// both on, review on every tool round, one agent on an unroutable
+    /// provider so only the supplied provider can answer.
+    fn skill_hook_config(root: &std::path::Path) -> Config {
+        let tmp_path = root;
         let mut config = Config {
-            data_dir: tmp.path().join("data"),
-            config_path: tmp.path().join("config.toml"),
+            data_dir: tmp_path.join("data"),
+            config_path: tmp_path.join("config.toml"),
             ..Default::default()
         };
         config.memory.backend = "none".to_string();
@@ -26296,56 +26290,13 @@ mod capability_entry_point_tests {
                 model_provider: "openai.fast".into(),
                 risk_profile: "skill-hooks".into(),
                 workspace: zeroclaw_config::multi_agent::AgentWorkspaceConfig {
-                    path: Some(tmp.path().join("custom-workspace")),
+                    path: Some(tmp_path.join("custom-workspace")),
                     ..Default::default()
                 },
                 ..Default::default()
             },
         );
-        let chats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let mut capabilities = recording_capabilities(
-            Arc::new(RecordingProviders::default()),
-            Arc::new(RecordingMemory::default()),
-            Arc::new(SkillProbeTools {
-                executions: Arc::clone(&executions),
-                native,
-            }),
-        );
-        capabilities.providers = Arc::new(SkillHookProviders(Arc::clone(&chats), native_calls));
-
-        let reply = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            super::run_with_capabilities(
-                config.clone(),
-                capabilities,
-                None,
-                "skill-agent",
-                Some("probe the supplied tool twice".to_owned()),
-                None,
-                None,
-                None,
-                Vec::new(),
-                false,
-                None,
-                None,
-                TurnOrigin::Interactive,
-                super::AgentRunOverrides::default(),
-            ),
-        )
-        .await
-        .expect("bounded skill hook turn")
-        .expect("the supplied provider serves the turn");
-        assert_eq!(reply, SKILL_HOOK_REPLY);
-        assert_eq!(skill_files(&config.data_dir.join("skills")), 0);
-        (
-            chats.load(std::sync::atomic::Ordering::SeqCst),
-            executions.load(std::sync::atomic::Ordering::SeqCst),
-            crate::skills::load_skills_for_agent_from_config(&config, "skill-agent")
-                .iter()
-                .filter(|skill| skill.name == "probe-the-supplied-tool-twice")
-                .count(),
-        )
+        config
     }
 
     /// A supplied-only CLI turn runs no native skill work after it answers:
@@ -26380,6 +26331,106 @@ mod capability_entry_point_tests {
         assert!(
             chats > 3,
             "the skill review asked the provider again: {chats}"
+        );
+    }
+
+    /// The gateway chat path drives `Agent::turn_streamed_with_steering_state`
+    /// and then spawns `Agent::post_turn_skill_learning_job` (#11332). The job
+    /// is offered only for a native registry with learning enabled, and
+    /// running it does what a CLI turn does after answering: it writes the
+    /// skill and asks the provider for the review.
+    #[tokio::test]
+    async fn streamed_agent_turn_runs_the_same_post_turn_skill_learning() {
+        for native in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let config = skill_hook_config(tmp.path());
+            let chats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let capabilities = skill_hook_capabilities(&chats, &executions, native, true);
+            let mut agent = crate::agent::Agent::from_config_with_capabilities(
+                &config,
+                "skill-agent",
+                &capabilities,
+                None,
+            )
+            .await
+            .expect("agent builds");
+            let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(64);
+            let drain =
+                zeroclaw_spawn::spawn!(async move { while event_rx.recv().await.is_some() {} });
+            let message = "probe the supplied tool twice";
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                agent.turn_streamed_with_steering_state(message, event_tx, None, None),
+            )
+            .await
+            .expect("bounded streamed turn")
+            .map_err(|e| e.error)
+            .expect("the supplied provider serves the turn");
+            drain.await.unwrap();
+            assert_eq!(outcome.response, SKILL_HOOK_REPLY);
+            assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+            let job = agent.post_turn_skill_learning_job(message, &outcome);
+            if !native {
+                assert!(
+                    job.is_none(),
+                    "a supplied-only registry runs no native skill work"
+                );
+                continue;
+            }
+            let job = job.expect("a native registry with learning enabled gets a job");
+            let before = chats.load(std::sync::atomic::Ordering::SeqCst);
+            tokio::time::timeout(std::time::Duration::from_secs(30), job.run())
+                .await
+                .expect("bounded learning job");
+            assert!(
+                chats.load(std::sync::atomic::Ordering::SeqCst) > before,
+                "the review asked the provider"
+            );
+            assert_eq!(
+                crate::skills::load_skills_for_agent_from_config(&config, "skill-agent")
+                    .iter()
+                    .filter(|skill| skill.name == "probe-the-supplied-tool-twice")
+                    .count(),
+                1,
+                "skill creation wrote the workspace skill"
+            );
+        }
+    }
+
+    /// Learning switched off in config offers no job, so the gateway spawns
+    /// nothing.
+    #[tokio::test]
+    async fn streamed_agent_turn_offers_no_learning_job_when_disabled() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut config = skill_hook_config(tmp.path());
+        config.skills.skill_creation.enabled = false;
+        config.skills.skill_improvement.enabled = false;
+        let chats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capabilities = skill_hook_capabilities(&chats, &executions, true, true);
+        let mut agent = crate::agent::Agent::from_config_with_capabilities(
+            &config,
+            "skill-agent",
+            &capabilities,
+            None,
+        )
+        .await
+        .expect("agent builds");
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(64);
+        let drain = zeroclaw_spawn::spawn!(async move { while event_rx.recv().await.is_some() {} });
+        let message = "probe the supplied tool twice";
+        let outcome = agent
+            .turn_streamed_with_steering_state(message, event_tx, None, None)
+            .await
+            .map_err(|e| e.error)
+            .expect("turn");
+        drain.await.unwrap();
+        assert!(
+            agent
+                .post_turn_skill_learning_job(message, &outcome)
+                .is_none()
         );
     }
 }

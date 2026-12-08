@@ -590,6 +590,11 @@ pub struct Agent {
     interaction_context: Option<InteractionContext>,
     skills: Vec<crate::skills::Skill>,
     skills_prompt_mode: zeroclaw_config::schema::SkillsPromptInjectionMode,
+    /// True when this agent's tool registry was built natively from config
+    /// (`RegistryConstruction::NativeCompat`). Post-turn skill learning writes
+    /// native workspace skills, so a supplied-only registry never runs it.
+    /// Whether learning is enabled is read from the live config at use time.
+    native_skill_learning: bool,
     auto_save: bool,
     memory_session_id: Option<String>,
     history: Vec<ConversationMessage>,
@@ -880,6 +885,7 @@ pub struct AgentBuilder {
     skills: Option<Vec<crate::skills::Skill>>,
     skills_prompt_mode: Option<zeroclaw_config::schema::SkillsPromptInjectionMode>,
     auto_save: Option<bool>,
+    native_skill_learning: bool,
     memory_session_id: Option<String>,
     classification_config: Option<zeroclaw_config::schema::QueryClassificationConfig>,
     model_route_resolver: Option<Arc<zeroclaw_providers::router::ModelRouteResolver>>,
@@ -945,6 +951,7 @@ impl AgentBuilder {
             skills: None,
             skills_prompt_mode: None,
             auto_save: None,
+            native_skill_learning: false,
             memory_session_id: None,
             classification_config: None,
             model_route_resolver: None,
@@ -1111,6 +1118,13 @@ impl AgentBuilder {
         skills_prompt_mode: zeroclaw_config::schema::SkillsPromptInjectionMode,
     ) -> Self {
         self.skills_prompt_mode = Some(skills_prompt_mode);
+        self
+    }
+
+    /// Mark the registry as natively built so post-turn skill learning may
+    /// run (see [`Agent::post_turn_skill_learning_job`]).
+    pub fn native_skill_learning(mut self, native: bool) -> Self {
+        self.native_skill_learning = native;
         self
     }
 
@@ -1437,6 +1451,7 @@ impl AgentBuilder {
             interaction_context: self.interaction_context,
             skills: self.skills.unwrap_or_default(),
             skills_prompt_mode: self.skills_prompt_mode.unwrap_or_default(),
+            native_skill_learning: self.native_skill_learning,
             auto_save: if exclude_memory {
                 false
             } else {
@@ -3701,6 +3716,9 @@ impl Agent {
             .identity_config(agent_cfg.identity.clone())
             .skills(skills)
             .skills_prompt_mode(config.effective_skills_prompt_mode(agent_alias))
+            .native_skill_learning(
+                construction == crate::composition::RegistryConstruction::NativeCompat,
+            )
             .auto_save(config.memory.auto_save)
             .exclude_memory(exclude_memory)
             .security(Arc::clone(&security))
@@ -4086,6 +4104,114 @@ impl Agent {
         })
     }
 
+    /// Build an owned provider handle for `provider_ref` / `model` from the
+    /// source this agent was built from: the embedder's capabilities for a
+    /// capability-built agent (so the handle cannot step outside its
+    /// providers), otherwise the pinned config generation.
+    fn build_route_provider(
+        &self,
+        provider_ref: &str,
+        model: &str,
+    ) -> anyhow::Result<(
+        Box<dyn ModelProvider>,
+        Arc<zeroclaw_providers::router::ModelRouteResolver>,
+    )> {
+        match (
+            self.provider_switch_config
+                .as_ref()
+                .and_then(|cfg| cfg.config.as_ref()),
+            self.supplied_capabilities.as_ref(),
+        ) {
+            (Some(full_config), Some(supplied)) => supplied
+                .capabilities
+                .providers
+                .switched_model_provider(&crate::composition::ProviderRequest {
+                    config: full_config,
+                    agent_alias: &self.agent_alias,
+                    provider_ref: Some(provider_ref),
+                    model: Some(model),
+                    principal: supplied.principal.as_ref(),
+                })
+                .map(|provider| {
+                    (
+                        Box::new(provider) as Box<dyn ModelProvider>,
+                        zeroclaw_providers::model_route_resolver(
+                            provider_ref,
+                            &full_config.model_routes,
+                            model,
+                        ),
+                    )
+                }),
+            (Some(full_config), None) => {
+                config_switch_provider(full_config.as_ref(), &self.agent_alias, provider_ref, model)
+            }
+            (None, _) => Err(anyhow::Error::msg(
+                "model_switch requested but agent has no provider_switch_config; \
+                 cannot rebuild provider safely",
+            )),
+        }
+    }
+
+    /// Post-turn skill learning for a finished streamed turn (skill creation
+    /// and the background review fork), packaged as owned work the transport
+    /// spawns after it has delivered the reply. `None` when learning is off in
+    /// the live config, the registry is not native, or no provider handle can
+    /// be built for the route that served the turn.
+    pub fn post_turn_skill_learning_job(
+        &self,
+        user_message: &str,
+        outcome: &StreamedTurnSuccess,
+    ) -> Option<crate::skills::post_turn::PostTurnSkillLearningJob> {
+        if !self.native_skill_learning {
+            return None;
+        }
+        let config = self
+            .provider_switch_config
+            .as_ref()
+            .and_then(|cfg| cfg.config.clone())?;
+        if !crate::skills::post_turn::PostTurnSkillLearningJob::wanted(&config) {
+            return None;
+        }
+        let (provider, _route_resolver) =
+            match self.build_route_provider(&outcome.provider_name, &outcome.model) {
+                Ok(built) => built,
+                Err(e) => {
+                    ::zeroclaw_log::record!(
+                        WARN,
+                        ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Skip)
+                            .with_category(::zeroclaw_log::EventCategory::Agent)
+                            .with_attrs(::serde_json::json!({"error": format!("{e}")})),
+                        "Post-turn skill learning skipped: provider unavailable"
+                    );
+                    return None;
+                }
+            };
+        // The review reads this turn only: the system prompt plus the turn's
+        // own messages, the same shape a CLI single-shot run reviews.
+        let mut turn = Vec::with_capacity(outcome.new_messages.len() + 1);
+        if let Some(system @ ConversationMessage::Chat(chat)) = self.history.first()
+            && chat.role == "system"
+        {
+            turn.push(system.clone());
+        }
+        turn.extend(outcome.new_messages.iter().cloned());
+        let history = self.tool_dispatcher.to_provider_messages(&turn);
+        Some(crate::skills::post_turn::PostTurnSkillLearningJob {
+            config,
+            agent_alias: self.agent_alias.clone(),
+            user_message: user_message.to_string(),
+            final_response: outcome.response.clone(),
+            history,
+            provider,
+            provider_name: outcome.provider_name.clone(),
+            model_name: outcome.model.clone(),
+            temperature: self.temperature,
+            observer: Arc::clone(&self.observer),
+            max_tool_result_chars: self.config.resolved.max_tool_result_chars,
+            context_token_budget: self.config.resolved.effective_context_budget(),
+        })
+    }
+
     fn try_apply_model_switch(
         &mut self,
         current_effective_model: &str,
@@ -4114,48 +4240,7 @@ impl Agent {
             )
         );
 
-        let switch_outcome: anyhow::Result<(
-            Box<dyn ModelProvider>,
-            Arc<zeroclaw_providers::router::ModelRouteResolver>,
-        )> = match (
-            self.provider_switch_config
-                .as_ref()
-                .and_then(|cfg| cfg.config.as_ref()),
-            self.supplied_capabilities.as_ref(),
-        ) {
-            // A capability-built agent asks the source it was built from, so a
-            // switch cannot step outside the embedder's providers.
-            (Some(full_config), Some(supplied)) => supplied
-                .capabilities
-                .providers
-                .switched_model_provider(&crate::composition::ProviderRequest {
-                    config: full_config,
-                    agent_alias: &self.agent_alias,
-                    provider_ref: Some(&new_model_provider),
-                    model: Some(&new_model),
-                    principal: supplied.principal.as_ref(),
-                })
-                .map(|provider| {
-                    (
-                        Box::new(provider) as Box<dyn ModelProvider>,
-                        zeroclaw_providers::model_route_resolver(
-                            &new_model_provider,
-                            &full_config.model_routes,
-                            &new_model,
-                        ),
-                    )
-                }),
-            (Some(full_config), None) => config_switch_provider(
-                full_config.as_ref(),
-                &self.agent_alias,
-                &new_model_provider,
-                &new_model,
-            ),
-            (None, _) => Err(anyhow::Error::msg(
-                "model_switch requested but agent has no provider_switch_config; \
-                 cannot rebuild provider safely",
-            )),
-        };
+        let switch_outcome = self.build_route_provider(&new_model_provider, &new_model);
 
         match switch_outcome {
             Ok((new_prov, new_route_resolver)) => {

@@ -2439,6 +2439,13 @@ async fn process_chat_message(
                     note_own_transcript_write(&state.session_queue, session_key, agent);
             }
 
+            // Post-turn skill learning (creation and the review fork) runs in
+            // the background, the same steps a CLI turn runs, so a chat turn
+            // learns too without delaying this reply or the next one.
+            if let Some(job) = agent.post_turn_skill_learning_job(content, &outcome) {
+                zeroclaw_spawn::spawn!(job.run());
+            }
+
             // Fire-and-forget memory consolidation so facts from WS sessions
             // are extracted to long-term memory (Daily + Core categories).
             if state.auto_save {
