@@ -133,6 +133,13 @@ pub enum TurnEvent {
         /// Synthesised by `crate::approval::summarize_args`; never the raw
         /// `args` value.
         arguments_summary: String,
+        /// The full tool arguments, secret-redacted but not cut per value,
+        /// for clients that show exactly what will run. Built by
+        /// `zeroclaw_runtime::approval::approval_arguments`, so it is bounded
+        /// in size. `None` when the requesting channel had no raw arguments.
+        arguments: Option<serde_json::Value>,
+        /// `arguments` exceeded the size cap and was cut.
+        arguments_truncated: bool,
         /// How long the channel will wait before auto-denying.
         timeout_secs: u64,
     },

@@ -1328,14 +1328,17 @@ async fn handle_socket(
                         request_id,
                         tool_name,
                         arguments_summary,
+                        arguments,
+                        arguments_truncated,
                         timeout_secs,
-                    } => serde_json::json!({
-                        "type": "approval_request",
-                        "request_id": request_id,
-                        "tool": tool_name,
-                        "arguments_summary": arguments_summary,
-                        "timeout_secs": timeout_secs,
-                    }),
+                    } => approval_request_frame(
+                        &request_id,
+                        &tool_name,
+                        &arguments_summary,
+                        arguments,
+                        arguments_truncated,
+                        timeout_secs,
+                    ),
                     other => {
                         ::zeroclaw_log::record!(WARN, ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_outcome(::zeroclaw_log::EventOutcome::Unknown).with_attrs(::serde_json::json!({"kind": format!("{:?}", other)})), "non-ApprovalRequest event leaked into approval channel");
                         continue;
@@ -1644,6 +1647,35 @@ fn refresh_history_if_advanced(
         current
     };
     Ok(restored.trim_event)
+}
+
+/// The `approval_request` frame. `arguments_summary` keeps its existing
+/// shape for current clients; `arguments` (the full, secret-redacted, size
+/// bounded tool arguments) and `arguments_truncated` are added only when the
+/// requesting channel had raw arguments, so older readers see no change.
+fn approval_request_frame(
+    request_id: &str,
+    tool_name: &str,
+    arguments_summary: &str,
+    arguments: Option<serde_json::Value>,
+    arguments_truncated: bool,
+    timeout_secs: u64,
+) -> serde_json::Value {
+    let mut frame = serde_json::json!({
+        "type": "approval_request",
+        "request_id": request_id,
+        "tool": tool_name,
+        "arguments_summary": arguments_summary,
+        "timeout_secs": timeout_secs,
+    });
+    if let (Some(arguments), Some(map)) = (arguments, frame.as_object_mut()) {
+        map.insert("arguments".to_string(), arguments);
+        map.insert(
+            "arguments_truncated".to_string(),
+            serde_json::Value::Bool(arguments_truncated),
+        );
+    }
+    frame
 }
 
 /// The `history_trimmed` frame for a trim notice, or `None` for any other event.
@@ -2222,6 +2254,8 @@ async fn process_chat_message(
                                     request_id,
                                     tool_name,
                                     arguments_summary,
+                                    arguments,
+                                    arguments_truncated,
                                     timeout_secs,
                                 } = event {
                                     if client_gone {
@@ -2231,13 +2265,14 @@ async fn process_chat_message(
                                         drop(pending_approvals.lock().remove(&request_id));
                                         continue;
                                     }
-                                    let frame = serde_json::json!({
-                                        "type": "approval_request",
-                                        "request_id": request_id,
-                                        "tool": tool_name,
-                                        "arguments_summary": arguments_summary,
-                                        "timeout_secs": timeout_secs,
-                                    });
+                                    let frame = approval_request_frame(
+                                        &request_id,
+                                        &tool_name,
+                                        &arguments_summary,
+                                        arguments,
+                                        arguments_truncated,
+                                        timeout_secs,
+                                    );
                                     send_to_viewer!(Message::Text(frame.to_string().into()));
                                 }
                             }
@@ -2276,19 +2311,22 @@ async fn process_chat_message(
                                         request_id,
                                         tool_name,
                                         arguments_summary,
+                                        arguments,
+                                        arguments_truncated,
                                         timeout_secs,
                                     } => {
                                         if client_gone {
                                             drop(pending_approvals.lock().remove(&request_id));
                                             continue;
                                         }
-                                        serde_json::json!({
-                                            "type": "approval_request",
-                                            "request_id": request_id,
-                                            "tool": tool_name,
-                                            "arguments_summary": arguments_summary,
-                                            "timeout_secs": timeout_secs,
-                                        })
+                                        approval_request_frame(
+                                            &request_id,
+                                            &tool_name,
+                                            &arguments_summary,
+                                            arguments,
+                                            arguments_truncated,
+                                            timeout_secs,
+                                        )
                                     }
                                     TurnEvent::HistoryTrimmed {
                                         dropped_messages,
@@ -2710,6 +2748,117 @@ mod tests {
         routing::{get, post},
     };
     use tokio_tungstenite::{connect_async, tungstenite::Message as ClientMessage};
+
+    /// Drive a real `WsApprovalChannel` prompt and return the
+    /// `approval_request` frame the socket would send for it.
+    async fn approval_frame_for(
+        raw_arguments: Option<serde_json::Value>,
+        arguments_summary: &str,
+    ) -> serde_json::Value {
+        use zeroclaw_api::channel::{Channel, ChannelApprovalRequest};
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let pending = crate::ws_approval::new_pending_approvals();
+        let channel = crate::ws_approval::WsApprovalChannel::new(
+            tx,
+            Arc::clone(&pending),
+            std::time::Duration::from_secs(120),
+        );
+        let request = ChannelApprovalRequest {
+            tool_name: "shell".to_string(),
+            arguments_summary: arguments_summary.to_string(),
+            raw_arguments,
+            position: None,
+        };
+        let prompt =
+            zeroclaw_spawn::spawn!(async move { channel.request_approval("", &request).await });
+        let event = rx.recv().await.expect("the prompt emits an approval event");
+        prompt.abort();
+        let zeroclaw_api::agent::TurnEvent::ApprovalRequest {
+            request_id,
+            tool_name,
+            arguments_summary,
+            arguments,
+            arguments_truncated,
+            timeout_secs,
+        } = event
+        else {
+            panic!("expected an approval request, got {event:?}");
+        };
+        approval_request_frame(
+            &request_id,
+            &tool_name,
+            &arguments_summary,
+            arguments,
+            arguments_truncated,
+            timeout_secs,
+        )
+    }
+
+    #[tokio::test]
+    async fn approval_request_frame_carries_the_full_long_command() {
+        let command = format!(
+            "find . -name '*.log' -mtime +7 -print0 | xargs -0 rm -f && {} && echo cleaned",
+            "du -sh ./logs ./tmp ./cache".repeat(4)
+        );
+        let raw = serde_json::json!({
+            "approved": false,
+            "command": command,
+            "api_token": "tok-should-not-leak",
+        });
+        let summary = zeroclaw_runtime::approval::summarize_args(&raw);
+        let frame = approval_frame_for(Some(raw), &summary).await;
+
+        assert_eq!(frame["type"], "approval_request");
+        assert_eq!(frame["tool"], "shell");
+        assert_eq!(frame["timeout_secs"], 120);
+        assert_eq!(
+            frame["arguments_summary"],
+            summary.as_str(),
+            "summary unchanged"
+        );
+        assert!(summary.contains('…'), "the summary is still cut");
+        assert_eq!(frame["arguments"]["command"], command.as_str());
+        assert_eq!(frame["arguments"]["approved"], false);
+        assert_eq!(frame["arguments"]["api_token"], "[redacted]");
+        assert_eq!(frame["arguments_truncated"], false);
+        assert!(!frame.to_string().contains("tok-should-not-leak"));
+    }
+
+    #[tokio::test]
+    async fn approval_request_frame_flags_arguments_over_the_cap() {
+        let raw = serde_json::json!({ "path": "big.txt", "content": "y".repeat(200 * 1024) });
+        let frame = approval_frame_for(Some(raw), "path: big.txt, content: yyy…").await;
+        assert_eq!(frame["arguments_truncated"], true);
+        assert_eq!(frame["arguments"]["path"], "big.txt");
+        assert!(
+            frame.to_string().len() < 70 * 1024,
+            "the frame stays bounded"
+        );
+    }
+
+    #[tokio::test]
+    async fn approval_request_frame_without_raw_arguments_keeps_the_old_shape() {
+        let frame = approval_frame_for(None, "command: ls").await;
+        let keys: std::collections::BTreeSet<&str> = frame
+            .as_object()
+            .expect("frame is an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "arguments_summary",
+                "request_id",
+                "timeout_secs",
+                "tool",
+                "type"
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(frame["arguments_summary"], "command: ls");
+    }
 
     #[test]
     fn ws_terminal_failure_uses_localized_message_without_reclassifying_diagnostic() {

@@ -14663,6 +14663,7 @@ fn notification_for_turn_event(session_id: &str, event: &TurnEvent) -> Option<St
             tool_name,
             arguments_summary,
             timeout_secs,
+            ..
         } => SessionUpdateEvent::ApprovalRequest {
             session_id: session_id.to_string(),
             request_id: request_id.clone(),
@@ -32333,6 +32334,8 @@ mod tests {
             request_id: "ar_1".into(),
             tool_name: "bash".into(),
             arguments_summary: "rm -rf /".into(),
+            arguments: Some(serde_json::json!({ "command": "rm -rf /" })),
+            arguments_truncated: false,
             timeout_secs: 30,
         };
         let json = notification_for_turn_event("s1", &event).unwrap();
@@ -32341,6 +32344,9 @@ mod tests {
         assert_eq!(v["params"]["request_id"], "ar_1");
         assert_eq!(v["params"]["tool_name"], "bash");
         assert_eq!(v["params"]["timeout_secs"], 30);
+        // The full arguments ride only the gateway's WebSocket frame; the
+        // RPC notification keeps its existing shape.
+        assert!(v["params"].get("arguments").is_none());
     }
 
     #[test]

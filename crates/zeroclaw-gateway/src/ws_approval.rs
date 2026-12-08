@@ -126,10 +126,22 @@ impl Channel for WsApprovalChannel {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().insert(request_id.clone(), tx);
 
+        // The summary cuts every value at 80 characters, so an operator
+        // approving a long command could not see what runs. Send the full
+        // arguments too: redacted the same way, bounded in size.
+        let full = request.raw_arguments.as_ref().map(|raw| {
+            zeroclaw_runtime::approval::approval_arguments(
+                raw,
+                zeroclaw_runtime::approval::APPROVAL_ARGUMENTS_MAX_BYTES,
+            )
+        });
+        let arguments_truncated = full.as_ref().is_some_and(|f| f.truncated);
         let event = TurnEvent::ApprovalRequest {
             request_id: request_id.clone(),
             tool_name: request.tool_name.clone(),
             arguments_summary: request.arguments_summary.clone(),
+            arguments: full.map(|f| f.value),
+            arguments_truncated,
             timeout_secs: self.timeout.as_secs(),
         };
         if self.event_tx.send(event).await.is_err() {

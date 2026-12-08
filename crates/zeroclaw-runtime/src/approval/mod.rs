@@ -422,7 +422,7 @@ pub fn summarize_args(args: &serde_json::Value) -> String {
             // popups and audit logs always surface the target file first.
             if let Some(v) = map.get("path") {
                 let val = if looks_like_secret_key("path") {
-                    "[redacted]".to_string()
+                    REDACTED_ARGUMENT.to_string()
                 } else {
                     match v {
                         serde_json::Value::String(s) => truncate_for_summary(s, 80),
@@ -440,7 +440,7 @@ pub fn summarize_args(args: &serde_json::Value) -> String {
                     continue;
                 }
                 let val = if looks_like_secret_key(k) {
-                    "[redacted]".to_string()
+                    REDACTED_ARGUMENT.to_string()
                 } else {
                     match v {
                         serde_json::Value::String(s) => truncate_for_summary(s, 80),
@@ -486,6 +486,134 @@ pub fn looks_like_secret_key(key: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+}
+
+/// Placeholder that replaces the value of a secret-looking argument key.
+pub const REDACTED_ARGUMENT: &str = "[redacted]";
+
+/// Default size cap, in bytes of serialized JSON, for the full approval
+/// arguments sent alongside the summary ([`approval_arguments`]).
+pub const APPROVAL_ARGUMENTS_MAX_BYTES: usize = 64 * 1024;
+
+/// Smallest per-string cap tried before [`approval_arguments`] gives up on
+/// keeping the JSON structure and falls back to a cut JSON string.
+const APPROVAL_ARGUMENTS_MIN_STRING_CHARS: usize = 64;
+
+/// Copy of `args` with the value of every secret-looking key replaced by
+/// [`REDACTED_ARGUMENT`], at any depth. Nothing else is cut or rewritten, so
+/// an approver sees exactly what will run apart from the redacted values.
+///
+/// Uses the same key heuristic as [`summarize_args`]. Unlike the summary,
+/// which only inspects top-level keys (nested values are stringified and
+/// cut), this walks nested objects and arrays too.
+pub fn redact_args(args: &serde_json::Value) -> serde_json::Value {
+    match args {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let v = if looks_like_secret_key(k) {
+                        serde_json::Value::String(REDACTED_ARGUMENT.to_string())
+                    } else {
+                        redact_args(v)
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(redact_args).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Full tool arguments prepared for an approval prompt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApprovalArguments {
+    /// Secret-redacted arguments ([`redact_args`]). Values are not cut unless
+    /// `truncated` is set.
+    pub value: serde_json::Value,
+    /// The redacted arguments exceeded the size cap, so long string values
+    /// were cut (each ends in `…`), or, when even that was not enough, the
+    /// whole value was replaced by its serialized JSON cut to the cap.
+    pub truncated: bool,
+}
+
+/// Secret-redacted, uncut tool arguments for an approval prompt, bounded to
+/// `max_bytes` of serialized JSON so a huge argument (e.g. a large file
+/// write) cannot bloat the frame.
+///
+/// Within the cap the value is [`redact_args`] unchanged. Over the cap,
+/// string values are cut to a per-string character limit that is halved
+/// until the result fits; if the structure itself is too large, the value
+/// becomes a JSON string holding the serialized arguments cut to the cap.
+pub fn approval_arguments(args: &serde_json::Value, max_bytes: usize) -> ApprovalArguments {
+    let redacted = redact_args(args);
+    if serialized_len(&redacted) <= max_bytes {
+        return ApprovalArguments {
+            value: redacted,
+            truncated: false,
+        };
+    }
+    let mut cap = max_bytes;
+    while cap >= APPROVAL_ARGUMENTS_MIN_STRING_CHARS {
+        let cut = cut_strings(&redacted, cap);
+        if serialized_len(&cut) <= max_bytes {
+            return ApprovalArguments {
+                value: cut,
+                truncated: true,
+            };
+        }
+        cap /= 2;
+    }
+    // Escaping grows the text once it is wrapped in a JSON string, so shrink
+    // the cut until the wrapped value fits too.
+    let text = serde_json::to_string(&redacted).unwrap_or_default();
+    let mut limit = max_bytes;
+    loop {
+        let value = serde_json::Value::String(truncate_to_bytes(&text, limit));
+        if limit == 0 || serialized_len(&value) <= max_bytes {
+            return ApprovalArguments {
+                value,
+                truncated: true,
+            };
+        }
+        limit = limit * 3 / 4;
+    }
+}
+
+fn serialized_len(value: &serde_json::Value) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+fn cut_strings(value: &serde_json::Value, max_chars: usize) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(s) => {
+            serde_json::Value::String(truncate_for_summary(s, max_chars))
+        }
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), cut_strings(v, max_chars)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(|v| cut_strings(v, max_chars)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Cut `input` to at most `max_bytes` bytes, a trailing `…` included, on a
+/// character boundary.
+fn truncate_to_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_string();
+    }
+    let mut end = max_bytes.saturating_sub('…'.len_utf8());
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &input[..end])
 }
 
 fn truncate_for_summary(input: &str, max_chars: usize) -> String {
@@ -1324,5 +1452,96 @@ mod tests {
                 "redaction missed {leaked:?}: {summary}"
             );
         }
+    }
+
+    // ── full approval arguments ─────────────────────────────
+
+    fn long_command() -> String {
+        format!(
+            "cd /tmp/project && {} && echo done-at-the-very-end",
+            "printf 'step %s\\n' one two three four five".repeat(6)
+        )
+    }
+
+    #[test]
+    fn approval_arguments_keep_a_long_command_whole() {
+        let command = long_command();
+        assert!(command.chars().count() > 200);
+        let args = serde_json::json!({ "approved": false, "command": command });
+        let full = approval_arguments(&args, APPROVAL_ARGUMENTS_MAX_BYTES);
+        assert!(!full.truncated);
+        assert_eq!(full.value, args, "nothing to redact, so nothing may change");
+        assert_eq!(full.value["command"], command.as_str());
+        assert!(!full.value.to_string().contains('…'));
+    }
+
+    #[test]
+    fn approval_arguments_redact_secret_keys_at_any_depth() {
+        let args = serde_json::json!({
+            "url": "https://api.example.com/v1/items",
+            "api_key": "sk-top-level",
+            "headers": { "Authorization": "Bearer nested-token", "Accept": "text/plain" },
+            "steps": [ { "password": "hunter2", "note": "keep me" } ],
+        });
+        let full = approval_arguments(&args, APPROVAL_ARGUMENTS_MAX_BYTES);
+        assert!(!full.truncated);
+        let text = full.value.to_string();
+        for leaked in ["sk-top-level", "nested-token", "hunter2"] {
+            assert!(!text.contains(leaked), "leaked {leaked:?}: {text}");
+        }
+        assert_eq!(full.value["api_key"], REDACTED_ARGUMENT);
+        assert_eq!(full.value["headers"]["Authorization"], REDACTED_ARGUMENT);
+        assert_eq!(full.value["steps"][0]["password"], REDACTED_ARGUMENT);
+        assert_eq!(full.value["headers"]["Accept"], "text/plain");
+        assert_eq!(full.value["steps"][0]["note"], "keep me");
+        assert_eq!(full.value["url"], "https://api.example.com/v1/items");
+    }
+
+    #[test]
+    fn approval_arguments_over_the_cap_are_cut_and_flagged() {
+        let big = "x".repeat(300 * 1024);
+        let args = serde_json::json!({ "path": "notes.txt", "content": big });
+        let full = approval_arguments(&args, APPROVAL_ARGUMENTS_MAX_BYTES);
+        assert!(full.truncated);
+        assert!(serde_json::to_vec(&full.value).unwrap().len() <= APPROVAL_ARGUMENTS_MAX_BYTES);
+        assert_eq!(full.value["path"], "notes.txt", "short values stay whole");
+        let content = full.value["content"].as_str().unwrap();
+        assert!(content.ends_with('…'));
+        assert!(content.len() > 1024, "keeps as much as fits");
+    }
+
+    #[test]
+    fn approval_arguments_fall_back_to_cut_text_when_structure_is_too_big() {
+        let items: Vec<u32> = (0..50_000).collect();
+        let args = serde_json::json!({ "token": "s3cr3t", "items": items });
+        let full = approval_arguments(&args, 4096);
+        assert!(full.truncated);
+        let text = full.value.as_str().unwrap();
+        assert!(text.ends_with('…'));
+        assert!(!text.contains("s3cr3t"));
+        assert!(serde_json::to_vec(&full.value).unwrap().len() <= 4096);
+    }
+
+    #[test]
+    fn approval_arguments_cut_multibyte_text_on_char_boundaries() {
+        let args = serde_json::json!({ "content": "🦀あ\"".repeat(40_000) });
+        let full = approval_arguments(&args, 1000);
+        assert!(full.truncated);
+        assert!(serde_json::to_vec(&full.value).unwrap().len() <= 1000);
+    }
+
+    #[test]
+    fn approval_arguments_do_not_change_the_summary() {
+        let args = serde_json::json!({
+            "approved": false,
+            "command": long_command(),
+            "api_key": "sk-x",
+        });
+        let before = summarize_args(&args);
+        let _ = approval_arguments(&args, APPROVAL_ARGUMENTS_MAX_BYTES);
+        assert_eq!(summarize_args(&args), before);
+        assert!(before.contains('…'), "the summary still cuts at 80 chars");
+        assert!(before.contains("api_key: [redacted]"));
+        assert!(before.contains("approved: false"));
     }
 }
