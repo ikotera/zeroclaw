@@ -1,4 +1,5 @@
-//! Skill management tools for the background review fork.
+//! Skill management tools for the background review fork and, when
+//! `[skills.skill_improvement] in_conversation` is on, the main conversation.
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -6,7 +7,18 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use zeroclaw_api::tool::{Tool, ToolOutput, ToolResult};
 
+/// Registry name of [`SkillManageTool`]. The system prompt's skill-curation
+/// guidance is keyed on this name being callable.
+pub const SKILL_MANAGE_TOOL_NAME: &str = "skill_manage";
 const ARCHIVE_DIRNAME: &str = ".archive";
+/// Previous `SKILL.md` versions (and overwritten support files) are kept under
+/// `<skills>/.history/<slug>/` so every mutation can be undone.
+const HISTORY_DIRNAME: &str = ".history";
+/// Versions kept per skill; the oldest are pruned beyond this.
+const MAX_HISTORY_VERSIONS: usize = 20;
+/// Suffix of a saved `SKILL.md` version inside the history folder.
+const SKILL_MD_VERSION_SUFFIX: &str = ".SKILL.md";
+const MAX_SLUG_LEN: usize = 64;
 const ALLOWED_FILE_PREFIXES: &[&str] = &["references/", "templates/", "scripts/"];
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const BODY_PREVIEW_CHARS: usize = 2_000;
@@ -270,16 +282,32 @@ async fn collect_support_files(skill_dir: &Path) -> Vec<String> {
     out
 }
 
-/// Mutating: patch a SKILL.md, write a support file, or archive a skill.
+/// Who drives a [`SkillManageTool`]. The background review fork is rate
+/// limited per skill (`cooldown_secs`); the conversation agent edits a skill
+/// because the user or the task in front of it asked for it, so it is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillManageOrigin {
+    /// The post-turn review fork (`skills::review`).
+    Review,
+    /// The main conversation (`[skills.skill_improvement] in_conversation`).
+    Conversation,
+}
+
+/// Mutating: create or patch a SKILL.md, write a support file, archive a
+/// skill, or restore a previous SKILL.md version. Writes stay under
+/// `<workspace>/skills/`; every overwrite first saves the previous version
+/// under `<workspace>/skills/.history/<slug>/`.
 pub struct SkillManageTool {
     workspace_dir: PathBuf,
     config: zeroclaw_config::schema::SkillImprovementConfig,
     /// Mirrors `config.skills.allow_scripts` so post-mutation audit applies
     /// the same script policy that the loader/installer enforces.
     allow_scripts: bool,
+    origin: SkillManageOrigin,
 }
 
 impl SkillManageTool {
+    /// The review fork's tool: patches respect the per-skill cooldown.
     pub fn new(
         workspace_dir: PathBuf,
         config: zeroclaw_config::schema::SkillImprovementConfig,
@@ -289,6 +317,20 @@ impl SkillManageTool {
             workspace_dir,
             config,
             allow_scripts,
+            origin: SkillManageOrigin::Review,
+        }
+    }
+
+    /// The conversation agent's tool: same paths, validation, audit and
+    /// version history as the review fork, without the review cooldown.
+    pub fn for_conversation(
+        workspace_dir: PathBuf,
+        config: zeroclaw_config::schema::SkillImprovementConfig,
+        allow_scripts: bool,
+    ) -> Self {
+        Self {
+            origin: SkillManageOrigin::Conversation,
+            ..Self::new(workspace_dir, config, allow_scripts)
         }
     }
 }
@@ -296,16 +338,22 @@ impl SkillManageTool {
 #[async_trait]
 impl Tool for SkillManageTool {
     fn name(&self) -> &str {
-        "skill_manage"
+        SKILL_MANAGE_TOOL_NAME
     }
 
     fn description(&self) -> &str {
-        "Mutating operations on installed skills. Actions: `patch` (atomically \
-         rewrite SKILL.md — supply the full new file content; the YAML \
-         front-matter must have a `name` field), `write_file` (add a file \
-         under references/, templates/, or scripts/), `archive` (move to \
-         .archive/). All writes go through atomic temp-rename and validation \
-         where applicable."
+        "Create or update skills: reusable procedures for recurring tasks, \
+         stored as skills/<slug>/SKILL.md. Actions: `create` (new skill; \
+         `content` is the full SKILL.md with YAML front-matter whose `name` \
+         equals the slug and a one-line `description`), `patch` (change \
+         SKILL.md: prefer a targeted edit with `old_string` + `new_string`; \
+         or pass the full new file as `content`), `write_file` (add a file \
+         under references/, templates/, or scripts/), `archive` (move the \
+         skill to .archive/), `restore` (undo: bring back the previous \
+         SKILL.md version, or the named `version`). Every overwrite keeps the \
+         previous version under skills/.history/<slug>/. Slugs are short \
+         lowercase kebab-case names for the class of task, not for one \
+         request. Never put secrets, credentials or personal data in a skill."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -314,16 +362,32 @@ impl Tool for SkillManageTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["patch", "write_file", "archive"],
+                    "enum": ["create", "patch", "write_file", "archive", "restore"],
                     "description": "Which mutation to perform."
                 },
                 "slug": {
                     "type": "string",
-                    "description": "Skill slug to operate on."
+                    "description": "Skill slug (kebab-case directory name under skills/)."
                 },
                 "content": {
                     "type": "string",
-                    "description": "For `patch`: new SKILL.md body (YAML front-matter + Markdown). For `write_file`: file contents."
+                    "description": "For `create`, or a full rewrite with `patch`: the whole SKILL.md (YAML front-matter + Markdown). For `write_file`: file contents."
+                },
+                "old_string": {
+                    "type": "string",
+                    "description": "For a targeted `patch`: exact text in SKILL.md to replace. Must match once unless `replace_all` is true."
+                },
+                "new_string": {
+                    "type": "string",
+                    "description": "For a targeted `patch`: replacement text (empty deletes the match)."
+                },
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "For a targeted `patch`: replace every occurrence of `old_string`."
+                },
+                "version": {
+                    "type": "string",
+                    "description": "For `restore` only: a saved version file name from skills/.history/<slug>/. Default: the most recent one."
                 },
                 "file_path": {
                     "type": "string",
@@ -350,14 +414,16 @@ impl Tool for SkillManageTool {
             .ok_or_else(|| anyhow::Error::msg("missing `slug` argument"))?;
 
         match action {
+            "create" => self.create(slug, &args).await,
             "patch" => self.patch(slug, &args).await,
             "write_file" => self.write_file(slug, &args).await,
             "archive" => self.archive(slug).await,
+            "restore" => self.restore(slug, &args).await,
             other => Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
                 error: Some(format!(
-                    "Unknown action '{other}'. Valid: patch, write_file, archive"
+                    "Unknown action '{other}'. Valid: create, patch, write_file, archive, restore"
                 )),
             }),
         }
@@ -415,16 +481,17 @@ impl SkillManageTool {
     }
 
     async fn patch(&self, slug: &str, args: &Value) -> Result<ToolResult> {
-        let canonical_skill_dir = match safe_skill_dir(&self.workspace_dir, slug) {
-            Ok((_, dir)) => dir,
-            Err(e) => {
-                return Ok(ToolResult {
-                    success: false,
-                    output: ToolOutput::default(),
-                    error: Some(e.to_string()),
-                });
-            }
-        };
+        let (canonical_skills_root, canonical_skill_dir) =
+            match safe_skill_dir(&self.workspace_dir, slug) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: ToolOutput::default(),
+                        error: Some(e.to_string()),
+                    });
+                }
+            };
         let md_path = canonical_skill_dir.join("SKILL.md");
         if !md_path.exists() {
             return Ok(ToolResult {
@@ -443,10 +510,50 @@ impl SkillManageTool {
                 )),
             });
         }
-        let content = args
-            .get("content")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::Error::msg("`patch` requires `content`"))?;
+        // Snapshot the original SKILL.md: the base of a targeted edit, the
+        // saved previous version, and the rollback if the audit rejects the
+        // result.
+        let pre_snapshot = tokio::fs::read_to_string(&md_path).await.ok();
+        let content = match (
+            args.get("old_string").and_then(|v| v.as_str()),
+            pre_snapshot.as_deref(),
+        ) {
+            (Some(old), Some(current)) => {
+                let new = args
+                    .get("new_string")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let replace_all = args
+                    .get("replace_all")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                match targeted_edit(current, old, new, replace_all) {
+                    Ok(edited) => edited,
+                    Err(e) => {
+                        return Ok(ToolResult {
+                            success: false,
+                            output: ToolOutput::default(),
+                            error: Some(e),
+                        });
+                    }
+                }
+            }
+            (Some(_), None) => {
+                return Ok(ToolResult {
+                    success: false,
+                    output: ToolOutput::default(),
+                    error: Some(format!("Skill '{slug}' SKILL.md is unreadable")),
+                });
+            }
+            (None, _) => args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    anyhow::Error::msg("`patch` requires `old_string` + `new_string` or `content`")
+                })?
+                .to_string(),
+        };
+        let content = content.as_str();
         if content.len() > MAX_FILE_BYTES {
             return Ok(ToolResult {
                 success: false,
@@ -474,7 +581,7 @@ impl SkillManageTool {
             self.workspace_dir.clone(),
             self.config.clone(),
         );
-        if !improver.should_improve_skill(slug) {
+        if self.origin == SkillManageOrigin::Review && !improver.should_improve_skill(slug) {
             return Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
@@ -482,9 +589,30 @@ impl SkillManageTool {
             });
         }
 
-        // Snapshot the original SKILL.md so we can roll back if the
-        // post-mutation install/load audit rejects the resulting skill tree.
-        let pre_snapshot = tokio::fs::read_to_string(&md_path).await.ok();
+        let saved = match &pre_snapshot {
+            Some(previous) => {
+                match save_version(
+                    &canonical_skills_root,
+                    slug,
+                    "SKILL.md",
+                    previous.as_bytes(),
+                )
+                .await
+                {
+                    Ok(name) => Some(name),
+                    Err(e) => {
+                        return Ok(ToolResult {
+                            success: false,
+                            output: ToolOutput::default(),
+                            error: Some(format!(
+                                "Could not save the previous version (nothing changed): {e}"
+                            )),
+                        });
+                    }
+                }
+            }
+            None => None,
+        };
 
         match improver.improve_skill(slug, content, reason).await {
             Ok(_) => {
@@ -503,7 +631,15 @@ impl SkillManageTool {
                 }
                 Ok(ToolResult {
                     success: true,
-                    output: format!("Patched skill '{slug}'.").into(),
+                    output: format!(
+                        "Patched skill '{slug}'.{}",
+                        saved
+                            .map(|name| format!(
+                                " Previous version saved as {HISTORY_DIRNAME}/{slug}/{name} (undo with action `restore`)."
+                            ))
+                            .unwrap_or_default()
+                    )
+                    .into(),
                     error: None,
                 })
             }
@@ -516,16 +652,17 @@ impl SkillManageTool {
     }
 
     async fn write_file(&self, slug: &str, args: &Value) -> Result<ToolResult> {
-        let canonical_skill_dir = match safe_skill_dir(&self.workspace_dir, slug) {
-            Ok((_, dir)) => dir,
-            Err(e) => {
-                return Ok(ToolResult {
-                    success: false,
-                    output: ToolOutput::default(),
-                    error: Some(e.to_string()),
-                });
-            }
-        };
+        let (canonical_skills_root, canonical_skill_dir) =
+            match safe_skill_dir(&self.workspace_dir, slug) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    return Ok(ToolResult {
+                        success: false,
+                        output: ToolOutput::default(),
+                        error: Some(e.to_string()),
+                    });
+                }
+            };
         let file_path = args
             .get("file_path")
             .and_then(|v| v.as_str())
@@ -602,6 +739,17 @@ impl SkillManageTool {
             None
         };
         let target_existed = target.exists();
+        if let Some(previous) = pre_snapshot.as_deref()
+            && let Err(e) = save_version(&canonical_skills_root, slug, file_path, previous).await
+        {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(format!(
+                    "Could not save the previous version (nothing changed): {e}"
+                )),
+            });
+        }
 
         tokio::fs::write(&target, content.as_bytes()).await?;
 
@@ -701,6 +849,361 @@ impl SkillManageTool {
             output: format!("Archived skill '{slug}' to {}", final_target.display()).into(),
             error: None,
         })
+    }
+}
+
+impl SkillManageTool {
+    async fn create(&self, slug: &str, args: &Value) -> Result<ToolResult> {
+        let fail = |message: String| {
+            Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(message),
+            })
+        };
+        if !is_valid_new_slug(slug) {
+            return fail(format!(
+                "Invalid skill slug '{slug}': use lowercase kebab-case (a-z, 0-9, single \
+                 hyphens), at most {MAX_SLUG_LEN} characters"
+            ));
+        }
+        if !self.config.enabled {
+            return fail("Skill improvement is disabled (enabled: false)".to_string());
+        }
+        let content = args
+            .get("content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::Error::msg("`create` requires `content`"))?;
+        if content.len() > MAX_FILE_BYTES {
+            return fail(format!(
+                "content exceeds {MAX_FILE_BYTES} bytes ({} given)",
+                content.len()
+            ));
+        }
+        if let Err(e) = crate::skills::improver::validate_skill_content(content) {
+            return fail(format!("Invalid SKILL.md: {e}"));
+        }
+        let Some((front, body)) = split_front_matter(content) else {
+            return fail("Invalid SKILL.md: missing YAML front-matter".to_string());
+        };
+        if front_value(&front, "name").as_deref() != Some(slug) {
+            return fail(format!(
+                "The front-matter `name` must equal the slug '{slug}'"
+            ));
+        }
+        if front_value(&front, "description").is_none_or(|d| d.trim().is_empty()) {
+            return fail("The front-matter needs a one-line `description`".to_string());
+        }
+        if body.trim().is_empty() {
+            return fail("SKILL.md needs a Markdown body with the procedure".to_string());
+        }
+
+        let root = skills_root(&self.workspace_dir);
+        tokio::fs::create_dir_all(&root)
+            .await
+            .with_context(|| format!("failed to create {}", root.display()))?;
+        let canonical_root = root
+            .canonicalize()
+            .with_context(|| format!("failed to canonicalize {}", root.display()))?;
+        let skill_dir = canonical_root.join(slug);
+        match tokio::fs::create_dir(&skill_dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return fail(format!(
+                    "Skill '{slug}' already exists — patch it instead of creating a duplicate"
+                ));
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("failed to create skill '{slug}'"));
+            }
+        }
+
+        let md_path = skill_dir.join("SKILL.md");
+        let temp_path = skill_dir.join(".SKILL.md.tmp");
+        let written = async {
+            tokio::fs::write(&temp_path, content.as_bytes()).await?;
+            tokio::fs::rename(&temp_path, &md_path).await
+        }
+        .await;
+        if let Err(e) = written {
+            remove_new_skill_dir(&skill_dir).await;
+            return fail(format!("Could not write skill '{slug}': {e}"));
+        }
+
+        let audit = crate::skills::audit::audit_skill_directory_with_options(
+            &skill_dir,
+            crate::skills::audit::SkillAuditOptions {
+                allow_scripts: self.allow_scripts,
+            },
+        );
+        match audit {
+            Ok(report) if report.is_clean() => Ok(ToolResult {
+                success: true,
+                output: format!("Created skill '{slug}'.").into(),
+                error: None,
+            }),
+            Ok(report) => {
+                remove_new_skill_dir(&skill_dir).await;
+                fail(format!(
+                    "Skill '{slug}' failed audit (not created): {}",
+                    report.summary()
+                ))
+            }
+            Err(e) => {
+                remove_new_skill_dir(&skill_dir).await;
+                fail(format!("Skill '{slug}' audit errored (not created): {e}"))
+            }
+        }
+    }
+
+    async fn restore(&self, slug: &str, args: &Value) -> Result<ToolResult> {
+        let fail = |message: String| {
+            Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(message),
+            })
+        };
+        if !self.config.enabled {
+            return fail("Skill improvement is disabled (enabled: false)".to_string());
+        }
+        let (canonical_skills_root, canonical_skill_dir) =
+            match safe_skill_dir(&self.workspace_dir, slug) {
+                Ok(pair) => pair,
+                Err(e) => return fail(e.to_string()),
+            };
+        let md_path = canonical_skill_dir.join("SKILL.md");
+        if md_path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            return fail(format!(
+                "SKILL.md for '{slug}' is a symlink — refusing restore"
+            ));
+        }
+        let versions = match list_skill_md_versions(&canonical_skills_root, slug).await {
+            Ok(v) => v,
+            Err(e) => return fail(format!("Could not read the version history: {e}")),
+        };
+        let chosen = match args.get("version").and_then(|v| v.as_str()) {
+            Some(name) => match versions.iter().find(|v| v.as_str() == name) {
+                Some(found) => found.clone(),
+                None => {
+                    return fail(format!(
+                        "No saved version '{name}' for skill '{slug}'. Saved: {}",
+                        if versions.is_empty() {
+                            "none".to_string()
+                        } else {
+                            versions.join(", ")
+                        }
+                    ));
+                }
+            },
+            None => match versions.last() {
+                Some(latest) => latest.clone(),
+                None => return fail(format!("Skill '{slug}' has no saved versions")),
+            },
+        };
+        let version_path = canonical_skills_root
+            .join(HISTORY_DIRNAME)
+            .join(slug)
+            .join(&chosen);
+        let restored = tokio::fs::read_to_string(&version_path)
+            .await
+            .with_context(|| format!("failed to read saved version '{chosen}'"))?;
+        if let Err(e) = crate::skills::improver::validate_skill_content(&restored) {
+            return fail(format!(
+                "Saved version '{chosen}' is not a valid SKILL.md: {e}"
+            ));
+        }
+
+        let current = tokio::fs::read_to_string(&md_path).await.ok();
+        let saved_current = match &current {
+            Some(text) => {
+                match save_version(&canonical_skills_root, slug, "SKILL.md", text.as_bytes()).await
+                {
+                    Ok(name) => Some(name),
+                    Err(e) => {
+                        return fail(format!(
+                            "Could not save the current version (nothing changed): {e}"
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        let temp_path = canonical_skill_dir.join(".SKILL.md.tmp");
+        tokio::fs::write(&temp_path, restored.as_bytes()).await?;
+        tokio::fs::rename(&temp_path, &md_path).await?;
+        if let Err(err) = self
+            .post_mutation_audit(slug, &canonical_skill_dir, &md_path, current, None)
+            .await
+        {
+            return fail(err);
+        }
+        Ok(ToolResult {
+            success: true,
+            output: format!(
+                "Restored skill '{slug}' from {HISTORY_DIRNAME}/{slug}/{chosen}.{}",
+                saved_current
+                    .map(|name| format!(" The replaced version was saved as {name}."))
+                    .unwrap_or_default()
+            )
+            .into(),
+            error: None,
+        })
+    }
+}
+
+/// Lowercase kebab-case, at most [`MAX_SLUG_LEN`] bytes. Stricter than the
+/// lookup check in [`resolve_skill_dir`]: it governs names this tool creates.
+fn is_valid_new_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= MAX_SLUG_LEN
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+        && !slug.contains("--")
+}
+
+/// Replace `old` with `new` in `current`. A non-unique match is refused
+/// unless `replace_all`, so an edit never lands somewhere unintended. The
+/// improvement audit-trail comments are stripped: the improver re-appends
+/// them, and keeping them in the edited body would duplicate them.
+fn targeted_edit(
+    current: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+) -> std::result::Result<String, String> {
+    if old.is_empty() {
+        return Err("`old_string` must not be empty".to_string());
+    }
+    let edited = match current.matches(old).count() {
+        0 => {
+            return Err(
+                "`old_string` was not found in SKILL.md; copy the exact current text".to_string(),
+            );
+        }
+        1 => current.replacen(old, new, 1),
+        _ if replace_all => current.replace(old, new),
+        n => {
+            return Err(format!(
+                "`old_string` matches {n} places; include more surrounding text or set `replace_all`"
+            ));
+        }
+    };
+    let kept: Vec<&str> = edited
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !(trimmed.starts_with("<!-- Improvement:") && trimmed.ends_with("-->"))
+        })
+        .collect();
+    let mut out = kept.join("\n").trim_end().to_string();
+    out.push('\n');
+    Ok(out)
+}
+
+/// The history folder of one skill, created on demand. Refuses a symlinked
+/// `.history` or slug folder before creating anything inside it, so a saved
+/// version can never land outside the canonical skills root.
+async fn history_dir(canonical_skills_root: &Path, slug: &str) -> Result<PathBuf> {
+    let mut dir = canonical_skills_root.to_path_buf();
+    for part in [HISTORY_DIRNAME, slug] {
+        dir.push(part);
+        match tokio::fs::symlink_metadata(&dir).await {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                bail!(
+                    "{} is a symlink — refusing to save a version",
+                    dir.display()
+                )
+            }
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => bail!("{} is not a directory", dir.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tokio::fs::create_dir(&dir)
+                    .await
+                    .with_context(|| format!("failed to create {}", dir.display()))?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(dir)
+}
+
+/// Save `bytes` (the content `rel_path` had before a mutation) as a new
+/// version and prune the oldest beyond [`MAX_HISTORY_VERSIONS`]. Returns the
+/// saved file name. Names start with a UTC timestamp, so they sort in time
+/// order.
+async fn save_version(
+    canonical_skills_root: &Path,
+    slug: &str,
+    rel_path: &str,
+    bytes: &[u8],
+) -> Result<String> {
+    let dir = history_dir(canonical_skills_root, slug).await?;
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.6fZ").to_string();
+    let base = if rel_path == "SKILL.md" {
+        format!("{stamp}{SKILL_MD_VERSION_SUFFIX}")
+    } else {
+        format!("{stamp}.{}", rel_path.replace('/', "__"))
+    };
+    let mut name = base.clone();
+    let mut n = 1;
+    while dir.join(&name).exists() {
+        name = format!("{n}-{base}");
+        n += 1;
+    }
+    tokio::fs::write(dir.join(&name), bytes)
+        .await
+        .with_context(|| format!("failed to save version {name}"))?;
+
+    let mut rd = tokio::fs::read_dir(&dir).await?;
+    let mut saved = Vec::new();
+    while let Some(entry) = rd.next_entry().await? {
+        if entry.file_type().await?.is_file() {
+            saved.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    saved.sort();
+    if saved.len() > MAX_HISTORY_VERSIONS {
+        for old in &saved[..saved.len() - MAX_HISTORY_VERSIONS] {
+            let _ = tokio::fs::remove_file(dir.join(old)).await;
+        }
+    }
+    Ok(name)
+}
+
+/// Saved `SKILL.md` versions of one skill, oldest first.
+async fn list_skill_md_versions(canonical_skills_root: &Path, slug: &str) -> Result<Vec<String>> {
+    let dir = canonical_skills_root.join(HISTORY_DIRNAME).join(slug);
+    let mut rd = match tokio::fs::read_dir(&dir).await {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = Vec::new();
+    while let Some(entry) = rd.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(SKILL_MD_VERSION_SUFFIX) && entry.file_type().await?.is_file() {
+            out.push(name);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+async fn remove_new_skill_dir(skill_dir: &Path) {
+    if let Err(e) = tokio::fs::remove_dir_all(skill_dir).await {
+        ::zeroclaw_log::record!(
+            WARN,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                .with_attrs(
+                    ::serde_json::json!({"target": skill_dir.display().to_string(), "error": format!("{e}")})
+                ),
+            "Failed to remove a skill directory after a refused create"
+        );
     }
 }
 
@@ -1478,5 +1981,287 @@ mod tests {
         let canonical_skills = dir.path().join("skills").canonicalize().unwrap();
         let canonical_archived = archived.canonicalize().unwrap();
         assert!(canonical_archived.starts_with(&canonical_skills));
+    }
+
+    // ─── create / history / restore / conversation origin ───────
+
+    const NEW_SKILL: &str = "---\nname: csv-report\ndescription: Summarize a CSV file into the fixed report format\n---\n\n# CSV report\n1. Read the CSV with file_read.\n2. Total each column.\n";
+
+    #[tokio::test]
+    async fn skill_manage_create_writes_a_new_skill() {
+        let dir = tempdir();
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), false);
+        let result = tool
+            .execute(json!({"action": "create", "slug": "csv-report", "content": NEW_SKILL}))
+            .await
+            .unwrap();
+        assert!(result.success, "create failed: {:?}", result.error);
+        let md = dir
+            .path()
+            .join("skills")
+            .join("csv-report")
+            .join("SKILL.md");
+        assert_eq!(tokio::fs::read_to_string(&md).await.unwrap(), NEW_SKILL);
+        let (skills, _) =
+            crate::skills::load_skills_from_directory(&dir.path().join("skills"), false);
+        assert!(skills.iter().any(|s| s.name == "csv-report"));
+
+        // A second create of the same slug is refused, not overwritten.
+        let again = tool
+            .execute(json!({"action": "create", "slug": "csv-report", "content": NEW_SKILL}))
+            .await
+            .unwrap();
+        assert!(!again.success);
+        assert!(again.error.unwrap().contains("already exists"));
+    }
+
+    #[tokio::test]
+    async fn skill_manage_create_refuses_paths_outside_the_skills_folder() {
+        let dir = tempdir();
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), false);
+        for slug in [
+            "../escape",
+            "a/b",
+            ".hidden",
+            "Upper",
+            "under_score",
+            "x--y",
+            "-x",
+            "",
+        ] {
+            let content = NEW_SKILL.replace("name: csv-report", &format!("name: {slug}"));
+            let result = tool
+                .execute(json!({"action": "create", "slug": slug, "content": content}))
+                .await
+                .unwrap();
+            assert!(!result.success, "slug {slug:?} must be refused");
+        }
+        assert!(!dir.path().join("escape").exists());
+        assert!(!dir.path().join("skills").join("a").exists());
+    }
+
+    #[tokio::test]
+    async fn skill_manage_create_requires_matching_name_and_description() {
+        let dir = tempdir();
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), false);
+        let wrong_name = tool
+            .execute(json!({"action": "create", "slug": "other-name", "content": NEW_SKILL}))
+            .await
+            .unwrap();
+        assert!(!wrong_name.success);
+        let no_description = tool
+            .execute(json!({
+                "action": "create",
+                "slug": "csv-report",
+                "content": "---\nname: csv-report\n---\n\nbody\n",
+            }))
+            .await
+            .unwrap();
+        assert!(!no_description.success);
+        assert!(!dir.path().join("skills").join("other-name").exists());
+        assert!(!dir.path().join("skills").join("csv-report").exists());
+    }
+
+    #[tokio::test]
+    async fn skill_manage_create_removes_the_skill_when_the_audit_fails() {
+        let dir = tempdir();
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), false);
+        // An absolute markdown link path fails the audit.
+        let bad = "---\nname: bad-skill\ndescription: links outside\n---\n\nRead [x](/etc/x.md)\n";
+        let result = tool
+            .execute(json!({"action": "create", "slug": "bad-skill", "content": bad}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("failed audit"));
+        assert!(!dir.path().join("skills").join("bad-skill").exists());
+    }
+
+    #[tokio::test]
+    async fn skill_manage_patch_keeps_the_previous_version_and_restore_brings_it_back() {
+        let dir = tempdir();
+        write_skill(dir.path(), "deploy", VALID_SKILL).await;
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), true);
+        let patched = tool
+            .execute(json!({
+                "action": "patch",
+                "slug": "deploy",
+                "content": IMPROVED_SKILL,
+                "reason": "add pre-flight",
+            }))
+            .await
+            .unwrap();
+        assert!(patched.success, "{:?}", patched.error);
+        assert!(patched.output.contains(".history/deploy/"));
+
+        let history = dir.path().join("skills").join(".history").join("deploy");
+        let mut saved = Vec::new();
+        let mut rd = tokio::fs::read_dir(&history).await.unwrap();
+        while let Some(e) = rd.next_entry().await.unwrap() {
+            saved.push(e.path());
+        }
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            tokio::fs::read_to_string(&saved[0]).await.unwrap(),
+            VALID_SKILL
+        );
+
+        let restored = tool
+            .execute(json!({"action": "restore", "slug": "deploy"}))
+            .await
+            .unwrap();
+        assert!(restored.success, "{:?}", restored.error);
+        let md = dir.path().join("skills").join("deploy").join("SKILL.md");
+        assert_eq!(tokio::fs::read_to_string(&md).await.unwrap(), VALID_SKILL);
+        // The replaced (patched) version is itself kept, so restore is undoable.
+        let versions =
+            list_skill_md_versions(&dir.path().join("skills").canonicalize().unwrap(), "deploy")
+                .await
+                .unwrap();
+        assert_eq!(versions.len(), 2);
+        // The history folder is never loaded as a skill.
+        let (skills, dropped) =
+            crate::skills::load_skills_from_directory(&dir.path().join("skills"), false);
+        assert_eq!(skills.len(), 1);
+        assert!(dropped.is_empty());
+    }
+
+    #[tokio::test]
+    async fn skill_manage_restore_without_history_fails_cleanly() {
+        let dir = tempdir();
+        write_skill(dir.path(), "deploy", VALID_SKILL).await;
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), true);
+        let result = tool
+            .execute(json!({"action": "restore", "slug": "deploy", "version": "../../etc"}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+        let result = tool
+            .execute(json!({"action": "restore", "slug": "deploy"}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("no saved versions"));
+    }
+
+    #[tokio::test]
+    async fn skill_manage_targeted_patch_edits_one_match_and_refuses_ambiguity() {
+        let dir = tempdir();
+        write_skill(dir.path(), "deploy", VALID_SKILL).await;
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), true);
+        let ambiguous = tool
+            .execute(json!({
+                "action": "patch",
+                "slug": "deploy",
+                "old_string": "eploy",
+                "new_string": "EPLOY",
+            }))
+            .await
+            .unwrap();
+        assert!(!ambiguous.success);
+        assert!(ambiguous.error.unwrap().contains("matches"));
+        let missing = tool
+            .execute(json!({
+                "action": "patch",
+                "slug": "deploy",
+                "old_string": "no such text",
+                "new_string": "x",
+            }))
+            .await
+            .unwrap();
+        assert!(!missing.success);
+
+        let ok = tool
+            .execute(json!({
+                "action": "patch",
+                "slug": "deploy",
+                "old_string": "Does a production deploy.",
+                "new_string": "Does a production deploy.\nRuns a pre-flight check first.",
+                "reason": "pre-flight",
+            }))
+            .await
+            .unwrap();
+        assert!(ok.success, "{:?}", ok.error);
+        let md =
+            tokio::fs::read_to_string(dir.path().join("skills").join("deploy").join("SKILL.md"))
+                .await
+                .unwrap();
+        assert!(md.contains("Runs a pre-flight check first."));
+        assert!(md.contains("name: deploy"));
+        assert_eq!(md.matches("<!-- Improvement:").count(), 1);
+
+        // A second targeted edit keeps a single audit-trail line per edit.
+        let ok2 = tool
+            .execute(json!({
+                "action": "patch",
+                "slug": "deploy",
+                "old_string": "Runs a pre-flight check first.",
+                "new_string": "Runs a pre-flight check first, then deploys.",
+                "reason": "wording",
+            }))
+            .await
+            .unwrap();
+        assert!(ok2.success, "{:?}", ok2.error);
+        let md =
+            tokio::fs::read_to_string(dir.path().join("skills").join("deploy").join("SKILL.md"))
+                .await
+                .unwrap();
+        assert_eq!(md.matches("<!-- Improvement:").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn skill_manage_conversation_origin_is_not_on_the_review_cooldown() {
+        let dir = tempdir();
+        let recent = chrono::Utc::now().to_rfc3339();
+        let md = format!(
+            "---\nname: deploy\ndescription: Run a production deploy\nupdated_at: {recent}\n---\n\n# Deploy\nDoes a production deploy.\n"
+        );
+        write_skill(dir.path(), "deploy", &md).await;
+        let args = json!({
+            "action": "patch",
+            "slug": "deploy",
+            "content": IMPROVED_SKILL,
+            "reason": "user asked",
+        });
+        let review = SkillManageTool::new(dir.path().to_path_buf(), cfg_with_cooldown(3600), true);
+        assert!(!review.execute(args.clone()).await.unwrap().success);
+        let conversation = SkillManageTool::for_conversation(
+            dir.path().to_path_buf(),
+            cfg_with_cooldown(3600),
+            true,
+        );
+        let result = conversation.execute(args).await.unwrap();
+        assert!(result.success, "{:?}", result.error);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn skill_manage_patch_refuses_a_symlinked_history_folder() {
+        let dir = tempdir();
+        let outside = tempdir();
+        write_skill(dir.path(), "deploy", VALID_SKILL).await;
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("skills").join(".history"))
+            .unwrap();
+        let tool =
+            SkillManageTool::for_conversation(dir.path().to_path_buf(), cfg_no_cooldown(), true);
+        let result = tool
+            .execute(json!({"action": "patch", "slug": "deploy", "content": IMPROVED_SKILL}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+        // Nothing changed and nothing was written outside the skills folder.
+        let md =
+            tokio::fs::read_to_string(dir.path().join("skills").join("deploy").join("SKILL.md"))
+                .await
+                .unwrap();
+        assert_eq!(md, VALID_SKILL);
+        assert!(!outside.path().join("deploy").exists());
     }
 }

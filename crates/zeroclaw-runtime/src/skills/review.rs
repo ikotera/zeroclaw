@@ -343,6 +343,10 @@ fn extract_action_summary(receipt: &str) -> Option<String> {
     let lower = receipt.to_lowercase();
     let verb = if lower.contains("patched skill") {
         "patched"
+    } else if lower.contains("created skill") {
+        "created"
+    } else if lower.contains("restored skill") {
+        "restored"
     } else if lower.contains("wrote") && lower.contains("for skill") {
         "wrote file for"
     } else if lower.contains("archived skill") {

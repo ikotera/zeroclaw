@@ -65,8 +65,8 @@ This is a real option, but it should NOT be the default. If the session ran smoo
 Available tools:
 - `skills_list` — see what's installed.
 - `skill_view` (slug) — read SKILL.md (front-matter + body preview) + list support files.
-- `skill_manage` (action, slug, ...) — `patch` (rewrite SKILL.md — supply the FULL new file, YAML front-matter + Markdown body), `write_file` (add a `references/`, `templates/`, or `scripts/` file), `archive` (move to `.archive/`).
+- `skill_manage` (action, slug, ...) — `patch` (change SKILL.md: a targeted `old_string` → `new_string` edit, or the FULL new file as `content`), `create` (a new class-level skill: full SKILL.md whose front-matter `name` equals the slug), `write_file` (add a `references/`, `templates/`, or `scripts/` file), `archive` (move to `.archive/`).
 
-When you `patch`: supply the entire new SKILL.md contents. Keep the YAML front-matter's required `name` field intact. Preserve the body's Markdown structure — only add/refine content, don't rewrite from scratch unless the existing body is genuinely wrong. Be specific in the `reason` argument — it becomes part of the skill's audit trail.
+When you `patch`: prefer a targeted `old_string` / `new_string` edit. If you rewrite the whole file instead, keep the YAML front-matter's required `name` field intact and preserve the body's Markdown structure — only add/refine content, don't rewrite from scratch unless the existing body is genuinely wrong. Be specific in the `reason` argument — it becomes part of the skill's audit trail. The previous version is kept automatically, so a bad edit can be restored.
 
 If you notice two existing skills that obviously overlap, mention it in your final reply — a separate maintenance pass handles consolidation at scale, you do not need to do it yourself.
