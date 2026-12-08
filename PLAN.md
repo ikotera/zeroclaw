@@ -484,6 +484,14 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 - 各 commit を単独ではビルドしていない（最後の状態でだけ fmt・clippy・テストを通した）。本家への PR にするときは、ブランチごとに再確認が要る。
 - Web の管理画面の型（`web/src/lib/api-generated.ts` 等）は `.gitignore` 済みの生成物で、`cargo web gen-api` で新しい設定キーが入ることを確認した（commit 対象なし）。
 
+##### 本家への PR 候補（作成はしていない）
+
+1. `fix(skills): skip dot-directories when loading skills`（db1238437。単独で出せる）
+2. `feat(skills): add create, targeted patch, version history and restore to skill_manage`（2a81185d2。1 に依存: `.history` を読み込みから外すため）
+3. `feat(skills): let the conversation agent curate its skills (opt-in)`（f712973fe。2 に依存。新しい設定キーのため、先に feature issue で提案する方がよい。推測）
+4. `fix(agent): run post-turn skill learning on gateway chat turns`（18f827ae6。#11332 の gateway の部分。本家は #11174（統合済み）の上に作るよう求めている。channel・webhook も含めるよう求められる可能性が高い）
+- いずれも本家の最新の `master`（このフォークは 101 commit 遅れ）に載せ直し、ブランチごとに fmt・clippy・テストを再確認する必要がある。#13008 は未統合、#13009 は統合済み（2026-12-06）。
+
 ##### 入れ替え（S6）
 
 - `scripts/ikotera-install.sh --no-pull`（release、LTO なし、Web の管理画面も再ビルド）で `~/.local/bin/zeroclaw` を入れ替えた。26 分 18 秒（同じ Mac で別のプロジェクトのビルドが並行して走り、負荷平均 20 超）。`zeroclaw --version` → `zeroclaw 0.9.0 (ikotera-v0.6.0)`。
