@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S7（設定とスキルの持ち出し）完了。S6（自己改善の最小実装）完了。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.7.0（§10。バイナリは v0.6.0 のまま。v0.7.0 はスクリプトと文書だけ）
+- 状態: S8（承認の要求に引数の全文）完了。S7（設定とスキルの持ち出し）完了。S6（自己改善の最小実装）完了。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.8.0（§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -129,6 +129,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | R-004 | teraclaw（ZeroClaw フォーク＋カスタム GUI）の gateway として使う | 必須 | 完了 | S6 | チャットでの依頼を転記（2026-12-08）。GUI は別リポジトリ（teraclaw）。このフォークは gateway（REST/WebSocket）を提供する。gateway 経由の会話でも自己改善が働くことを S6 で確かめた（§8.8）。gateway 側の見直しの要約は GUI に届かない（サーバーの標準出力のみ）。GUI 側は teraclaw の PLAN で扱う |
 | R-005 | スキルは dotfiles で他のエージェントと共有せず、teraclaw 専用のスキルとして管理する | 必須 | 完了 | S7 | チャットでの依頼を転記（2026-12-08）。スキルの正本は ZeroClaw のエージェントの作業フォルダで、`~/.zeroclaw` の git で記録する（§8.9） |
 | R-006 | 他の環境やクラウドへ設定やスキルを持ち出すポータビリティを確保する | 必須 | 完了 | S7 | チャットでの依頼を転記（2026-12-08）。`scripts/ikotera-home.sh`（export・import）と git で移す。疑似的な別環境で確認、Linux・remote は未確認（§8.9） |
+| R-007 | 承認の要求に引数の全文を載せる（teraclaw の承認カード用） | 必須 | 完了 | S8 | チャットでの依頼を転記（2026-12-09、teraclaw の R-043・S3.1）。gateway の WebSocket の `approval_request` に `arguments`（秘密らしい値は伏せたまま、値を切らない、64 KB まで）と `arguments_truncated` を足した。§8.10 |
 
 ---
 
@@ -152,6 +153,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備。**【完了】**（詳細は §8.7） | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.5.0 |
 | S6 | 自己改善の最小実装: 会話中の `skill_manage`（作成・修正・取り消し）と指示文（設定でオンオフ）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332）、compact モード、自動作成の方針。**【完了】** | R-003, R-004 | 単体テスト（道具一覧に出る条件、書き込み先の制限、版の保存と取り消し、gateway 経路の発火、指示文の有無）と実機（CLI での作成・修正、gateway での見直し、計測）。§8.8 | ikotera-v0.6.0 |
 | S7 | 設定とスキルの持ち出し: 「teraclaw のホーム」の定義、git の管理、秘密情報の検査、別環境への導入スクリプト。**【完了】** | R-005, R-006 | 疑似的な別環境へ export → import し、同じ設定・スキルで `zeroclaw status` が動き、スキルが読めること。export に秘密情報が含まれないこと。§8.9 | ikotera-v0.7.0 |
+| S8 | 承認の要求に引数の全文: gateway の WebSocket の `approval_request` に、値を切らない引数の全文（秘密らしい値は `[redacted]`、64 KB の上限）を任意の項目として足す。既存の `arguments_summary` と他の経路（RPC・SSE・各チャンネル）は変えない。**【完了】** | R-007 | 単体テスト（長いコマンドが切られない、秘密が伏せられる、上限で `arguments_truncated`、要約は不変、RPC の通知は不変）と、偽のモデルを使った一時の gateway での実フレームの記録。§8.10 | ikotera-v0.8.0 |
 
 ### 8.3 順序の根拠
 
@@ -553,6 +555,44 @@ ZeroClaw の設定フォルダ（`~/.zeroclaw`）そのものを git のリポ�
 
 - 確かめていないこと: Linux での実行（bash 前提で書き、GNU の拡張は使っていないが、Linux では試していない）。GitHub への push と、別の実機での clone。記憶の持ち出し（手段が無い）。
 
+#### 8.10 S8 の詳細（承認の要求に引数の全文）
+
+実施日: 2026-12-09。teraclaw（GUI）の承認カードで、実行される内容を省略せずに出すため（teraclaw の PLAN §5、R-043・S3.1）。
+
+##### 変更（本家への PR に載せられる 1 commit）
+
+| ファイル | 内容 |
+|---|---|
+| `crates/zeroclaw-runtime/src/approval/mod.rs` | `redact_args`（秘密らしいキーの値を `[redacted]` にした写し。入れ子のオブジェクト・配列の中も見る。値は切らない）、`approval_arguments`（`redact_args` の結果を JSON で 64 KB（`APPROVAL_ARGUMENTS_MAX_BYTES`）までに収める。超えたら文字列の値を 1 つあたりの上限で切り（`…` を付ける）、上限を半分ずつ下げて収まるまで繰り返す。構造だけで超えるときは、JSON の文字列を上限で切った 1 つの文字列にする）、`REDACTED_ARGUMENT`。`summarize_args` は伏せ字の文字列を定数にしただけで、出力は変えていない |
+| `crates/zeroclaw-api/src/agent.rs` | `TurnEvent::ApprovalRequest` に `arguments: Option<Value>`・`arguments_truncated: bool` |
+| `crates/zeroclaw-gateway/src/ws_approval.rs` | 承認の要求の `raw_arguments`（実行される引数そのもの）から `approval_arguments` で作って載せる |
+| `crates/zeroclaw-gateway/src/ws.rs` | フレームの組み立てを `approval_request_frame` に 1 つにまとめ（3 か所）、`arguments` があるときだけ `arguments`・`arguments_truncated` を足す |
+| `crates/zeroclaw-runtime/src/rpc/dispatch.rs` | RPC の `session/update` への変換は新しい項目を無視する（形は不変）。テストで確かめる |
+
+フレームの例（`{"command": <長いコマンド>, "api_token": "..."}` の shell）:
+
+```json
+{"type":"approval_request","request_id":"…","tool":"shell","timeout_secs":120,
+ "arguments_summary":"api_token: [redacted], approved: false, command: find . -name '*.log' -mtime +7 -print0 | xargs -0 rm -f && du -sh ./logs ./tmp .…",
+ "arguments":{"api_token":"[redacted]","approved":false,"command":"find . -name '*.log' -mtime +7 -print0 | xargs -0 rm -f && du -sh ./logs ./tmp ./cache && echo 'teraclaw S3.1: the whole command is visible before approval'"},
+ "arguments_truncated":false}
+```
+
+- 互換: 既存の項目は変えず、項目を足すだけ。Web 管理画面（`web/`）は `arguments_summary` だけを読むので影響なし。`raw_arguments` の無い承認（他の経路から `WsApprovalChannel` を呼ぶ場合）では、フレームは前と同じ形（新しい項目なし）。
+- 変えなかった経路: core 経由の会話（`chat_core.rs`、`SessionUpdateEvent`）・RPC・SSE・Telegram 等のチャンネル。いずれも `arguments_summary` のまま。
+- 伏せ字は要約より強い: 要約は最上位のキーだけを見て入れ子の値を文字列にして 80 字で切るが（入れ子の中の秘密は切られるまで見える）、全文の側は入れ子の中のキーも伏せる。なお承認の後の `tool_call` フレームの `args` は、本家のまま伏せずに送られる（今回は変えていない）。
+
+##### 検証
+
+| 項目 | 結果 |
+|---|---|
+| `cargo test -p zeroclaw-api -p zeroclaw-runtime -p zeroclaw-gateway` | 7,879 件成功、失敗 2 件（`relay::local_dial_tests` の既知の 2 件。変更前から） |
+| 追加したテスト | runtime: `approval_arguments_keep_a_long_command_whole`・`_redact_secret_keys_at_any_depth`・`_over_the_cap_are_cut_and_flagged`・`_fall_back_to_cut_text_when_structure_is_too_big`・`_cut_multibyte_text_on_char_boundaries`・`_do_not_change_the_summary`。gateway: `approval_request_frame_carries_the_full_long_command`・`_flags_arguments_over_the_cap`・`_without_raw_arguments_keeps_the_old_shape`（実際の `WsApprovalChannel` を通す）。RPC: `approval_request_notification` に「`arguments` が無い」を足した |
+| `cargo clippy -p zeroclaw-api -p zeroclaw-runtime -p zeroclaw-gateway --all-targets -- -D warnings -A clippy::nonminimal_bool` | 警告 0（成功） |
+| 実フレーム（一時の gateway） | 一時の設定フォルダ（`--config-dir`、`require_pairing = false`、ポート 42699）と、`<tool_call>` を返す OpenAI 互換の偽のモデル（Python、127.0.0.1）で gateway を起動し、`/ws/chat` に依頼を送って `approval_request` を記録した（承認は deny で答え、コマンドは実行していない）。変更前（ikotera-v0.6.0 のバイナリ）は `arguments_summary` だけ、変更後は上の例の形（`arguments` に全文）。記録は teraclaw の `docs/steps/S3/recordings/` |
+
+- 入れ替え: `~/.local/bin/zeroclaw` を ikotera-v0.8.0 にした（前の版は `~/.local/bin/zeroclaw.bak-ikotera-v0.7.0` に退避。中身は `--version` が `ikotera-v0.6.0` のバイナリ）。`install` は macOS では一時ファイルに書いてから置き換えるため、動作中のプロセスを壊さない。gateway の再起動は利用者が行う（`zeroclaw gateway start` を起動し直す）。
+
 ---
 
 ## 9. 未決事項
@@ -593,6 +633,7 @@ ZeroClaw の設定フォルダ（`~/.zeroclaw`）そのものを git のリポ�
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
 | ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
 | ikotera-v0.4.0 | 2026-12-03 | S3 完了。スキルの自動作成の取りこぼし（`<invoke>` 形式）と自動改善の不発火（`[Tool results]`）を本家側で修正し、`claude_cli` で自動作成・自動改善が走ることを実機で確認。取り消しの可否・品質の所見・計測を記録。詳細は §8.6 |
+| ikotera-v0.8.0 | 2026-12-09 | S8 完了。gateway の WebSocket の `approval_request` に引数の全文（`arguments`、秘密らしい値は伏せる、64 KB まで、超えたら `arguments_truncated`）を足した（teraclaw の承認カード用）。`~/.local/bin/zeroclaw` を入れ替え。詳細は §8.10 |
 | ikotera-v0.7.0 | 2026-12-08 | S7 完了。`~/.zeroclaw` を git の「teraclaw のホーム」にし（許可リスト、秘密の検査、pre-commit フック）、`scripts/ikotera-home.sh`（init・export・import・status・check）で別の環境へ移せるようにした。利用者の `~/.zeroclaw` を移行（S5 のスキルの git は退避して保存）。詳細は §8.9 |
 | ikotera-v0.6.0 | 2026-12-08 | S6 完了。会話中の `skill_manage`（作成・targeted な修正・取り消し）と指示文（`in_conversation`）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332 の gateway 部分）。利用者の設定を compact・会話中の改善・機械的な自動作成 off に変更。詳細は §8.8 |
 | ikotera-v0.5.0 | 2026-12-04 | S5 完了。`~/.local/bin/zeroclaw` への入れ替え、日常用の設定、スキルの git 管理、使い方メモ・更新スクリプト、本家への PR 用の 4 ブランチ（作成はしていない）と本文の下書き。S4 は見送り（Q12）。詳細は §8.7 |
@@ -670,6 +711,8 @@ ZeroClaw の設定フォルダ（`~/.zeroclaw`）そのものを git のリポ�
 | 2026-12-08 | 設定フォルダの一部だけを持ち出すなら、写しや symlink を作るより、設定フォルダ自体を git にして `.gitignore` を許可リストにする方が、正本が 1 つで済む。秘密を含む設定ファイルだけは「除いた写し＋各環境での再生成」にする | S7 | 候補 |
 | 2026-12-08 | 設定の写しから秘密を除くときは、値の形（`enc2:` 等）とキーの名前（token・secret 等）の両方で落とし、取り込み時は既存のファイルからその行を同じ節に戻す。一方向の削除だけだと、取り込みのたびにペアリングがやり直しになる | S7 | 候補 |
 | 2026-12-08 | gateway のターン後に、記憶の整理（`auto_save`）とスキルの見直しがそれぞれ `claude` を起動する。同時に多数の会話が来ても子プロセスが積み上がらないよう、見直しはプロセスで 1 つまでにした（記憶の整理は本家のまま制限なし） | S6 | 候補 |
+| 2026-12-09 | 承認の画面に出す引数は、要約（値ごとに切る）とは別に「伏せ字だけをした全文」を上限付きで送る。伏せ字と切り詰めを 1 つの関数でやっていると、全文を出す経路を足すときに切り詰めだけを外せないので、伏せ字の関数を分けておく。上限は値ごとの切り詰めを半分ずつ強めて収め、JSON の形を保つ | S8 | 候補 |
+| 2026-12-09 | gateway の挙動をモデル抜きで実機確認するには、`--config-dir` の一時フォルダ＋`custom` の提供元＋`<tool_call>` を返す偽の OpenAI 互換サーバー（標準ライブラリの Python）で足りる。利用者の設定・gateway に触れずに WebSocket のフレームを記録できる | S8 | 候補 |
 
 ---
 
@@ -688,3 +731,4 @@ ZeroClaw の設定フォルダ（`~/.zeroclaw`）そのものを git のリポ�
 | 2026-12-08 | R-003〜R-006 を転記し、S6・S7 を追加 |
 | 2026-12-08 | S6 完了（ikotera-v0.6.0）。§8.8 を追加し、§3・§5・§7.3・§8.2・§9.2（Q13）・§10・§11.2・§12 を更新 |
 | 2026-12-08 | S6 の入れ替えと利用者の設定の変更を §8.8 に記録。S7 完了（ikotera-v0.7.0）。§8.9 を追加し、§7.3・§8.2・§9.2（Q14・Q15）・§10・§12 を更新 |
+| 2026-12-09 | R-007 を転記し、S8 を追加・完了（ikotera-v0.8.0）。§8.10 を追加し、§7.3・§8.2・§10・§12 を更新 |

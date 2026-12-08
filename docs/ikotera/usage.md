@@ -8,7 +8,7 @@ Claude Code 経由（Claude Max の枠）で Claude を使う提供元 `claude_c
 zeroclaw agent -a main -m "質問や依頼"      # 一言で済ませる（1 回で終了）
 zeroclaw agent -a main                      # 対話モード
 zeroclaw status                             # 設定の場所・提供元・モデルの確認
-zeroclaw --version                          # 例: zeroclaw 0.9.0 (ikotera-v0.6.0)。v0.7.0 はスクリプトと文書だけの版
+zeroclaw --version                          # 例: zeroclaw 0.9.0 (ikotera-v0.8.0)
 ```
 
 - どちらの版が動くかは `which -a zeroclaw` で分かる。`~/.local/bin` が先頭側にあるので、フォーク版が優先される。
@@ -126,4 +126,5 @@ scripts/ikotera-install.sh                     # main を pull → release ビ�
 - 自己改善はその回限りの指示を一般化しうる。変更前の版は `skills/.history/` に残るので、`restore` で戻す。
 - 会話中にスキルを直した直後の 1 時間は、裏の見直しはそのスキルを書き換えない（`cooldown_secs`）。
 - 子の `claude` は組み込みの道具を無効にし、権限の確認には拒否で答える。ZeroClaw の道具だけが使われる。
+- 承認の要求（v0.8.0 から）: gateway の WebSocket（`/ws/chat`）の `approval_request` に、引数の全文 `arguments`（秘密らしいキーの値は `[redacted]`、値は切らない、合計 64 KB まで。超えたら `arguments_truncated: true`）が付く。teraclaw の承認カードはこれを省略せずに出す。従来の `arguments_summary`（値ごとに 80 字で切った要約）はそのまま。新しい版を使うには gateway を起動し直す。
 - 詳細・計測は [PLAN.md](../../PLAN.md) の §8.4〜§8.7、§11。
