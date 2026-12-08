@@ -8,7 +8,7 @@ Claude Code 経由（Claude Max の枠）で Claude を使う提供元 `claude_c
 zeroclaw agent -a main -m "質問や依頼"      # 一言で済ませる（1 回で終了）
 zeroclaw agent -a main                      # 対話モード
 zeroclaw status                             # 設定の場所・提供元・モデルの確認
-zeroclaw --version                          # 例: zeroclaw 0.9.0 (ikotera-v0.5.0)
+zeroclaw --version                          # 例: zeroclaw 0.9.0 (ikotera-v0.6.0)
 ```
 
 - どちらの版が動くかは `which -a zeroclaw` で分かる。`~/.local/bin` が先頭側にあるので、フォーク版が優先される。
@@ -26,12 +26,16 @@ zeroclaw --version                          # 例: zeroclaw 0.9.0 (ikotera-v0.5.
 | `claude` の作業フォルダ（専用。利用者の CLAUDE.md・メモリを読ませない） | `~/.zeroclaw/claude-cwd/` |
 
 - Homebrew 版は `/opt/homebrew/var/zeroclaw`（Homebrew の場所を検出して使う）。フォーク版は `~/.zeroclaw`。互いに触れない。
-- 設定の要点: エージェント `main`、提供元 `claude_cli`、モデル `sonnet`、`context_window = 200000`（書かないと本家が 32,000 トークンを仮定して履歴を落とす）、リスクプロファイル `balanced`（supervised・workspace_only）、メモリ sqlite、スキルの自動作成・自動改善が有効（既定の `cooldown_secs = 3600`、`nudge_interval_iterations = 10`）。
+- 設定の要点: エージェント `main`、提供元 `claude_cli`、モデル `sonnet`、`context_window = 200000`（書かないと本家が 32,000 トークンを仮定して履歴を落とす）、リスクプロファイル `balanced`（supervised・workspace_only。`read_skill`・`skill_manage` は自動承認）、メモリ sqlite。
+- スキル（v0.6.0 から）: `prompt_injection_mode = "compact"`（スキルは名前と説明だけをプロンプトに置き、中身は `read_skill` で読む）、`[skills.skill_improvement] enabled = true`・`in_conversation = true`（会話中のエージェントが `skill_manage` でスキルを作り・直す）・`nudge_interval_iterations = 3`（1 ターンで道具を 3 ラウンド以上使ったら、応答の後に裏で見直す）。機械的な自動作成（`[skills.skill_creation]`）は off。
 - モデルは `model = "haiku"` や `"opus"` にも変えられる（`claude` が受け付けるエイリアス）。
 
 ## スキルの場所と戻し方
 
-自動作成・自動改善されたスキルは `~/.zeroclaw/agents/main/workspace/skills/` に入る。ここは**ローカルだけの git リポジトリ**（remote なし）にしてある。自動改善は書き換え前の版を残さないので、git が取り消しの手段になる。
+エージェントが作った・直したスキルは `~/.zeroclaw/agents/main/workspace/skills/` に入る。
+
+- 書き換えのたびに、変更前の版が `skills/.history/<スキル名>/<日時>.SKILL.md` に残る（1 スキル 20 版まで）。会話で「さっきのスキルの変更を戻して」と頼めば、エージェントが `skill_manage restore` で戻す。手で戻すなら、その版を `SKILL.md` にコピーする。
+- スキルのフォルダは**ローカルだけの git リポジトリ**（remote なし）にもしてある。こちらは利用者が記録する長期の履歴。
 
 ```sh
 # 変更を記録する（自動では commit されない。使った後や気になったときに実行）
@@ -46,7 +50,7 @@ git revert <commit>                            # 記録済みの変更を打ち�
 ```
 
 - 常駐の仕組み（launchd 等）は作っていない。記録は手動。気になるなら、`zeroclaw agent` を使った後に snapshot を実行する運用にする。
-- 自動改善を止めたいときは `config.toml` の `[skills.skill_improvement] enabled = false`。
+- 自己改善を止めたいときは `config.toml` の `[skills.skill_improvement] enabled = false`（会話中の `skill_manage` も消える）。会話中だけ止めるなら `in_conversation = false`。
 
 ## Homebrew 版に戻す
 
@@ -67,12 +71,12 @@ scripts/ikotera-install.sh                     # main を pull → release ビ�
 
 - ビルドは macOS 27 の回避策（`CARGO_PROFILE_RELEASE_STRIP=none`）と LTO オフを自動で付ける。初回は十数分以上かかる。ビルドの出力先を分けたいときは `CARGO_TARGET_DIR` を指定する。
 - `--no-pull` を付けると pull を省く。
-- Web の管理画面（dashboard）: `scripts/ikotera-install.sh` が `cargo web build` でビルドし、ゲートウェイが自動で探す `~/Library/Application Support/zeroclaw/web/dist` に置く（`ZEROCLAW_SKIP_WEB=1` で省略）。使うときは `zeroclaw gateway start` を起動したまま、ブラウザで `http://127.0.0.1:42617/` を開き、`zeroclaw gateway get-paircode` で表示されるペアリングコードを入力する。管理画面からの会話では、スキルの自動作成・自動改善は動かない（#11332）。
+- Web の管理画面（dashboard）: `scripts/ikotera-install.sh` が `cargo web build` でビルドし、ゲートウェイが自動で探す `~/Library/Application Support/zeroclaw/web/dist` に置く（`ZEROCLAW_SKIP_WEB=1` で省略）。使うときは `zeroclaw gateway start` を起動したまま、ブラウザで `http://127.0.0.1:42617/` を開き、`zeroclaw gateway get-paircode` で表示されるペアリングコードを入力する。管理画面や `/ws/chat` からの会話でも、v0.6.0 からスキルの見直しが応答の後に裏で走る（同時に 1 つまで）。
 
 ## 注意
 
-- スキルの自動作成・自動改善は **`zeroclaw agent`（CLI）の会話でだけ動く**。channel・webhook・gateway 経由では動かない（本家の既知の不具合 #11332）。
-- 自動改善は依頼文の過剰な反映をしうる（その回限りの指示を一般化する）。改善前の版は上のスキルの git で戻す。
-- 自動作成のスキル名は依頼文の先頭 64 文字から作られ、単語の途中で切れる（本家の仕様）。
+- 会話中のスキルの作成・修正は、CLI（単発・対話）と gateway のどちらでも動く。裏の見直しは CLI の単発（`-m`）と gateway の会話で動き、CLI の対話モード・channel・webhook では動かない（本家の #11332 の残り）。
+- 自己改善はその回限りの指示を一般化しうる。変更前の版は `skills/.history/` に残るので、`restore` で戻す。
+- 会話中にスキルを直した直後の 1 時間は、裏の見直しはそのスキルを書き換えない（`cooldown_secs`）。
 - 子の `claude` は組み込みの道具を無効にし、権限の確認には拒否で答える。ZeroClaw の道具だけが使われる。
 - 詳細・計測は [PLAN.md](../../PLAN.md) の §8.4〜§8.7、§11。

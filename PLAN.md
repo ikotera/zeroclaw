@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S5（入れ替えと本家への PR の準備）完了。S6（自己改善の最小実装）作業中、S7（持ち出し）計画済。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.5.0（§10）
+- 状態: S6（自己改善の最小実装）完了。S7（持ち出し）計画済。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.6.0（§10）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -60,8 +60,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 項目 | 参照（Hermes） | このフォーク | 状態 |
 |---|---|---|---|
 | Claude への接続 | Agent SDK で1ターン分を Claude Code に実行させる | `claude` を stream-json で1問い合わせごとに起動（提供元 `claude_cli`） | S1 完了（常駐化は S4 で検討したが見送り、Q12） |
-| スキルの自動作成 | エージェントが判断して `skill_manage` | ターン後の処理（本家の機能） | 試験1・S1・S2・S3 実機で確認済み。モデルが `<invoke>` 形式で呼ぶと数えられず作られない不具合を S3 で修正（§8.6） |
-| スキルの自動改善 | 同上 | 裏の見直し処理（本家の機能） | S3 で確認済み（`claude_cli` で `skill_manage patch` によりスキルが書き換わった）。ただし本家の発火条件が XML 方式の提供元で成立しない不具合があり、修正が要った（§8.6） |
+| スキルの自動作成 | エージェントが判断して `skill_manage` | 会話中の `skill_manage create`（S6、`in_conversation`）。機械的な自動作成（本家の機能）は利用者の設定で off | S6 の実機で、エージェントが自分でスキルを作った（§8.8） |
+| スキルの自動改善 | 同上 | 会話中の `skill_manage patch`（S6）＋裏の見直し処理（本家の機能。S6 で gateway の会話でも走るようにした） | S6 の実機で、利用者の訂正をエージェントがその場で反映し、変更前の版が残った。gateway でも見直しが応答の後に走った（§8.8） |
 
 ---
 
@@ -90,7 +90,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ログイン情報 | ZeroClaw は保存・読み取り・中継しない。`claude` の自前のログインを使う |
 | 子プロセス | 本家 `acp_cli` の実行ファイルの解決・環境変数の許可リスト・プロセスツリーの後始末を使う |
 | 既存の環境 | Homebrew 版の ZeroClaw（`/opt/homebrew/var/zeroclaw`）、`~/.claude`、`~/.codex`、Hermes の設定に触れない。試験は専用の設定フォルダ（`--config-dir`）で行う |
-| スキルの自動改善 | 書き換えは `skill_manage patch`（一時ファイル → 検証 → 原子的な置換）。**書き換え前の版は保存されない**（`SKILL.md` の末尾に日時と理由の HTML コメント、front-matter に `updated_at`・`improvement_reason`・`version` が残るだけ）。元に戻すにはスキルのフォルダを git で管理するか、書き換え前にコピーを取る（§8.6）。検証に落ちた書き換えは本家が自動で元に戻す |
+| スキルの自動改善 | S6 で、上書きの前に変更前の版を `skills/.history/<slug>/` に保存し、`skill_manage restore` で戻せるようにした（以下は S3 時点の記録）。書き換えは `skill_manage patch`（一時ファイル → 検証 → 原子的な置換）。**書き換え前の版は保存されない**（`SKILL.md` の末尾に日時と理由の HTML コメント、front-matter に `updated_at`・`improvement_reason`・`version` が残るだけ）。元に戻すにはスキルのフォルダを git で管理するか、書き換え前にコピーを取る（§8.6）。検証に落ちた書き換えは本家が自動で元に戻す |
 | 利用枠 | 本物の Claude を使う結合テストは `#[ignore]` にし、手で実行する。1回の試験の問い合わせ回数の目安を決めて守る |
 
 ---
@@ -125,8 +125,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 |---|---|---|---|---|---|
 | R-001 | 自己改善型（スキルの自動作成・更新）で軽量なエージェント | 必須 | 完了 | S3、S5 | チャットでの依頼を転記。本家の機能を使う。自動作成・自動改善とも `claude_cli` 実機で確認済み（本家側の不具合 2 件を修正、§8.6）。品質面の改善提案は §8.6 |
 | R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 完了 | S0〜S2、S5 | チャットでの依頼を転記。S0〜S2 完了、S4（常駐化）は見送り（Q12）、S5 で `~/.local/bin/zeroclaw` に入れ替え済み（§8.7）。本家への PR は準備済み・未作成（Q7） |
-| R-003 | Hermes の自己改善スキルを参考に、同等の機能を ZeroClaw にも実装する（まず最小実装を試す） | 必須 | 計画済 | S6 | チャットでの依頼を転記（2026-12-08）。会話中のエージェントが `skill_manage` でスキルを作り・直す、指示文、gateway 経由の見直し（#11332）、変更前の版の保存 |
-| R-004 | teraclaw（ZeroClaw フォーク＋カスタム GUI）の gateway として使う | 必須 | 計画済 | S6 | チャットでの依頼を転記（2026-12-08）。GUI は別リポジトリ（teraclaw）。このフォークは gateway（REST/WebSocket）を提供し、gateway 経由の会話でも自己改善が働くことを S6 で確かめる |
+| R-003 | Hermes の自己改善スキルを参考に、同等の機能を ZeroClaw にも実装する（まず最小実装を試す） | 必須 | 完了 | S6 | チャットでの依頼を転記（2026-12-08）。会話中のエージェントが `skill_manage` でスキルを作り・直す、指示文、gateway 経由の見直し（#11332）、変更前の版の保存 |
+| R-004 | teraclaw（ZeroClaw フォーク＋カスタム GUI）の gateway として使う | 必須 | 完了 | S6 | チャットでの依頼を転記（2026-12-08）。GUI は別リポジトリ（teraclaw）。このフォークは gateway（REST/WebSocket）を提供する。gateway 経由の会話でも自己改善が働くことを S6 で確かめた（§8.8）。gateway 側の見直しの要約は GUI に届かない（サーバーの標準出力のみ）。GUI 側は teraclaw の PLAN で扱う |
 | R-005 | スキルは dotfiles で他のエージェントと共有せず、teraclaw 専用のスキルとして管理する | 必須 | 計画済 | S7 | チャットでの依頼を転記（2026-12-08）。スキルの正本は ZeroClaw のエージェントの作業フォルダ |
 | R-006 | 他の環境やクラウドへ設定やスキルを持ち出すポータビリティを確保する | 必須 | 計画済 | S7 | チャットでの依頼を転記（2026-12-08）。持ち出すもの・持ち出さないものを決め、git のフォルダと導入スクリプトで移す |
 
@@ -150,7 +150,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | S3 | スキルの自動作成・自動改善をこの提供元で通す。計測。**【完了】**（詳細は §8.6） | R-001 | スキルが作られ、改善が1回以上走る。§11 に記録 | ikotera-v0.4.0 |
 | S4 | セッションの再利用（毎回の起動を避ける）。**【見送り】**（Q12） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す。S0 の計測では短縮は起動の約 0.7 秒だけで、常駐すると待機中の CPU が §11.1 の上限を超えるため、利用者が見送りと決定（2026-12-03） | — |
 | S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備。**【完了】**（詳細は §8.7） | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.5.0 |
-| S6 | 自己改善の最小実装: 会話中の `skill_manage`（作成・修正・取り消し）と指示文（設定でオンオフ）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332）、compact モード、自動作成の方針。**【作業中】** | R-003, R-004 | 単体テスト（道具一覧に出る条件、書き込み先の制限、版の保存と取り消し、gateway 経路の発火、指示文の有無）と実機（CLI での作成・修正、gateway での見直し、計測）。§8.8 | ikotera-v0.6.0 |
+| S6 | 自己改善の最小実装: 会話中の `skill_manage`（作成・修正・取り消し）と指示文（設定でオンオフ）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332）、compact モード、自動作成の方針。**【完了】** | R-003, R-004 | 単体テスト（道具一覧に出る条件、書き込み先の制限、版の保存と取り消し、gateway 経路の発火、指示文の有無）と実機（CLI での作成・修正、gateway での見直し、計測）。§8.8 | ikotera-v0.6.0 |
 | S7 | 設定とスキルの持ち出し: 「teraclaw のホーム」の定義、git の管理、秘密情報の検査、別環境への導入スクリプト。**【計画済】** | R-005, R-006 | 疑似的な別環境へ export → import し、同じ設定・スキルで `zeroclaw status` が動き、スキルが読めること。export に秘密情報が含まれないこと。§8.9 | ikotera-v0.7.0 |
 
 ### 8.3 順序の根拠
@@ -378,6 +378,112 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 - AI 支援の規範: 本家の規約（AGENTS.md、`contributing/how-to.md`、FND-005 / RFC #5615）は、AI 署名・`Co-authored-by` を付けず、人間の提出者が正確さと review 対応に責任を持つ、という形。下書きは署名なしで、AI 支援の明記は任意（テンプレートに欄なし）。
 - 利用者の確認事項: (1) `gh pr create` の前に、各下書きの本文を読み、「How I tested」の実測値と、本家に尋ねる点（Anthropic の規約上の位置づけ、usage が空）を確認する。(2) commit の author のメールアドレスは利用者の個人のもの（本家のプライバシー契約は「個人のメールを commit しない」）。必要なら GitHub の noreply アドレスで author を書き換えてから出す。(3) `feat` は約 2,250 行と大きいので、事前に feature issue で提案する方が通りやすい可能性がある（推測）。(4) CI は PR を出してからでないと確認できない。
 
+#### 8.8 S6 の詳細（自己改善の最小実装）
+
+実施日: 2026-12-08。実機は専用の設定フォルダ（scratch の `zc-s6/cfg`）、`claude_cli` の sonnet、release ビルド（LTO なし）。参考実装は Hermes Agent（Nous Research、MIT License）の `agent/prompt_builder.py`（`## Skills` の指示文と `SKILLS_GUIDANCE`）、`tools/skill_manager_tool.py`（`create`・targeted な `patch`・説明文）、`agent/review_signals.py`・`agent/turn_finalizer.py`（ターン後の見直しの発火）。指示文は流用せず、要点を ZeroClaw の `read_skill`・`skill_manage` に合わせて書き直した（出典はコードのコメントにも記載）。
+
+##### 実装したこと（関心事ごとの commit。PLAN 等を含まない、本家への PR 候補）
+
+| commit | 内容 |
+|---|---|
+| `fix(skills): skip dot-directories when loading skills` | ワークスペースと open-skills の読み込みで、ドットで始まるフォルダ（`.git`・`.archive`・`.history`）をスキルとして監査しない。S5 で作った `skills/.git` の `hooks/*.sample`（シェルスクリプト）が原因の「skill '.git' was skipped」の警告が消える。単体テスト 1 件 |
+| `feat(skills): add create, targeted patch, version history and restore to skill_manage` | `skill_manage` に `create`（新しいスキル。slug は小文字の kebab-case、front-matter の `name` が slug と一致、説明と本文が必須、監査に落ちたらフォルダごと消す）、`patch` の `old_string`/`new_string`（一意に一致しないと拒否、`replace_all` で全置換）、`restore`（直前の版、または指定した版に戻す。戻す前の内容も保存するので取り消しの取り消しができる）。上書き（`patch`・既存ファイルへの `write_file`・`restore`）の前に、変更前の内容を `skills/.history/<slug>/<UTC 時刻>.SKILL.md` に保存（1 スキル 20 版まで）。`.history` やスキルのフォルダが symlink なら書かずに拒否。`SkillManageOrigin`（見直し＝クールダウンあり／会話＝なし）。見直しの指示文（`review_prompt.md`）に `create` と targeted な patch を追記（本家 issue #11332 のコメントで指摘された「見直しの手順 4（新しいスキルを作る）を道具が実行できない」の解消）。単体テスト 9 件 |
+| `feat(skills): let the conversation agent curate its skills (opt-in)` | 新しい設定 `[skills.skill_improvement] in_conversation`（既定 `false`、`enabled = true` が前提）。on のとき、会話中のエージェントの道具一覧に `skill_manage` を登録し、システムプロンプトに「Skill Curation」の節を足す（CLI の直接組み立てと、gateway・channel の `SystemPromptBuilder` の両方）。節の有無は「その回の道具一覧に `skill_manage` があるか」で決め、設定の値を別に持たない（Single Source Of Truth）。書き込み先はエージェントの `<workspace>/skills/` だけ。承認・tool receipts・監査は既存の経路を通る。単体テスト 3 件（道具一覧に出る条件 4 通り、指示文の有無 2 か所） |
+| `fix(agent): run post-turn skill learning on gateway chat turns` | 本家 #11332 の gateway の部分。ターン後の処理（自動作成と見直し）を `skills::post_turn` に移し、CLI の経路はそれを呼ぶだけにした（挙動は同じ）。`Agent::post_turn_skill_learning_job` が、終わったターンの「システムプロンプト＋そのターンのメッセージ」と、そのターンに使った経路の提供元（モデル切り替えと同じ作り方、`build_route_provider` に切り出し）を持つ仕事を作り、gateway（`/ws/chat`）は応答を保存した後に裏で実行する（応答を遅らせない）。同時に走るのはプロセスで 1 つまで（使用中なら飛ばしてログ）。単体テスト 2 件（gateway と同じ `turn_streamed_with_steering_state` → 仕事の実行でスキルが作られ見直しが問い合わせる、無効なら仕事が出ない） |
+
+- 見直しの発火の数え方（gateway）: セッション全体ではなく「そのターン」の道具ラウンドで数える。本家 #11332 のコメントのとおり、gateway の保存された会話は道具の行を落とすので、全体で数えると再接続後に数が合わず、逆に一度しきい値を超えると以後毎ターン見直しが走る。CLI の単発（1 ターン＝履歴全体）と同じ意味になる。
+- 未対応: channel・webhook（`process_message`）のターン、CLI の対話モード（`zeroclaw agent` を `-m` なしで使う場合）は見直しが走らない（本家と同じ）。#11333（`skill_bundles` のスキルを見直しの道具が見られない）も未対応。
+- 名前の長さ（自動作成で依頼文の先頭 64 文字が名前になる件）は直していない。reflection の `name` を使うには、フォルダを作った後の付け替え・重複・LRU の扱いが絡み、小さく直せなかった。加えてコードを読むと、`generate_slug` は日本語の文字を残し `validate_slug` が ASCII 以外を拒むため、**日本語の依頼文では機械的な自動作成は黙って作られない**（推測ではなくコードの読み取り。実機では未確認）。下の既定設定で自動作成を off にする理由の 1 つ。
+
+##### 新しい設定と利用者の既定設定
+
+| 設定 | 本家の既定 | 利用者の設定（`~/.zeroclaw/config.toml`） | 理由 |
+|---|---|---|---|
+| `[skills] prompt_injection_mode` | `full` | `compact` | スキルは名前と説明だけを置き、中身は `read_skill` で読む。スキルが増えてもシステムプロンプトが増えにくい |
+| `[skills.skill_improvement] in_conversation` | `false`（新設） | `true` | 主な仕組み。作業中のエージェントがその場でスキルを作り・直す（Hermes と同じ型） |
+| `[skills.skill_improvement] enabled` | `false` | `true` | 裏の見直しは補助。`in_conversation` の前提でもある |
+| `[skills.skill_improvement] nudge_interval_iterations` | `10` | `3` | 1 ターンの道具ラウンドで数える。10 は 1 ターンではほぼ届かない。3 は実機の月次報告の作業（`read_skill` → `file_read` → `calculator`）で届く値。見直し 1 回は追加の問い合わせ約 3 回 |
+| `[skills.skill_creation] enabled` | `false` | `false`（S5 では `true`・`reflection_enabled = true`） | 機械的な自動作成は off。名前が依頼文の先頭から作られて長い・日本語では作られない・会話中の `skill_manage` と二重に作りうるため。見直しも `create` で新しいスキルを作れるので、作成の経路は会話と見直しの 2 つで足りる |
+| `[risk_profiles.balanced] auto_approve` | 既定の一覧 | 既定の一覧＋`read_skill`・`skill_manage` | supervised では一覧に無い道具は毎回確認が出る。`read_skill` は読むだけ、`skill_manage` は `skills/` の中だけを書き、変更前の版が残り取り消せる。**トラスト境界の変更**なので利用者の確認事項（§9.2 Q13） |
+
+##### 実機の結果
+
+| 試験 | 内容 | 結果 | 問い合わせ |
+|---|---|---|---|
+| (a-1) CLI 単発 | `data/sales-2026-11.csv`（1 行目がコメント、金額が `"¥3,200"`、`返品` の行あり）を決まった書式で集計、「毎月同じ形式で頼む」 | 正答（飲料 4 件 ¥13,800／雑貨 2 件 ¥7,480／食品 4 件 ¥5,430、総計 10 件 ¥26,710）。**スキルは作らなかった**。返品を除外した方針を利用者に確認して終わった。shell を試みたが、CLI 単発は確認できないので拒否された（`excluded_tools = ["shell"]` を以後の試験に設定） | 3 回、15.9 秒 |
+| (a-2) CLI 対話 2 ターン | 同じ依頼 → 「返品は除外で合っています。来月以降もこのやり方で」 | 2 ターン目で**エージェント自身が `skill_manage create` で `monthly-sales-report` を作った**（全文は下） | 4 回、20.9 秒、最大 RSS 約 216 MB |
+| (b) CLI 対話 2 ターン（新しいセッション） | 「`data/sales-2026-10.csv` の月次報告を」 → 「表に構成比の列を足して、今後もその形式に」 | 1 ターン目で `read_skill` でスキルを読み、正答（飲料 ¥10,600／食品 ¥4,280／雑貨 ¥2,980、総計 8 件 ¥17,860）。2 ターン目で **`skill_manage patch`（`old_string`/`new_string` の targeted な編集）でスキルを直し**、変更前の版が `.history/monthly-sales-report/20261208T055845.834988Z.SKILL.md` に残った | 6 回、569 秒（うち 1 回の問い合わせが約 9 分。原因は未特定。他は 3〜8 秒。推測: `claude` 側の再試行） |
+| (c) gateway | `zeroclaw gateway start` → ペアリング → `/ws/chat` で「10 月と 11 月の月次報告と前月比」 | 応答は 47 秒で正答（スキルの書式に構成比の列も反映）。**応答の後で見直しが裏で走った**（gateway の出力に `Skill review: ... monthly-sales-report is on cooldown`）。見直しは前月比の手順を足そうとしたが、(b) の会話中の修正から 1 時間以内（`cooldown_secs = 3600`）なので拒否された。会話中の修正が直後の見直しで上書きされない、という意図どおりの動き | 7 回（応答までに 6 回。この中に、応答の直前に始まった記憶の整理（`auto_save`）の 1 回が含まれうる。残りが見直し） |
+| (d) 計測 | 3 つの会話を gateway に同時に流す | 下の §11.2。3 つとも 31〜37 秒で正答。見直しは 1 つだけ走り、残り 2 つは `Post-turn skill learning skipped: another run is in progress`（同時実行の上限 1 のため） | 18 回 |
+
+- S6 の実機の問い合わせは合計 38 回（目安 40 回以内）。(a-1) の 3 回はトレースから数え、残りは `claude` の起動を数えるラッパー（設定の `binary_path`）で数えた。
+- システムプロンプトに「Skill Curation」の節が入ることを、ラッパーで保存した `--system-prompt` の中身で確かめた。Hermes の注記にある「サブスクリプションの認証では特定の言い回しが Anthropic 側で拒否される」件は、この文面では起きなかった（38 回とも成功）。
+
+作られたスキル（(a-2) の作成 → (b) の修正後の全文）:
+
+```markdown
+---
+name: monthly-sales-report
+description: Aggregate data/sales-YYYY-MM.csv (POS export) into the fixed monthly sales report format.
+updated_at: "2026-12-08T05:58:45.836762+00:00"
+improvement_reason: "User requested a 構成比 column in the table for all future reports"
+---
+
+# Monthly sales report
+
+Use when the user asks for the monthly sales report (月次報告) from `data/sales-YYYY-MM.csv`.
+
+## Input quirks
+- Line 1 is a comment (`# 店舗売上エクスポート ...`); the real header is line 2: `date,category,item,amount,status`.
+- `amount` is quoted with a yen sign and thousands separators (e.g. `"¥3,200"`); strip `¥` and `,` before summing.
+- `status` is `ok` or `返品` (return).
+
+## Rules (confirmed by user)
+- Exclude rows with status `返品` from counts and totals. Only `ok` rows count.
+- Sort categories by total, descending.
+- Use the calculator tool or double-check sums rather than mental arithmetic.
+
+## Output format (exact)
+
+（コードブロック: `## 月次売上 YYYY-MM` / `| カテゴリ | 件数 | 合計 | 構成比 |` の表 / `総計: N件 ¥X`）
+
+- 構成比 = カテゴリ合計 ÷ 総計 (included rows only), as a % with 1 decimal place. Compute with the calculator. Rounded values may not sum to exactly 100.0%; that is fine.
+- (User-confirmed 2026-12: 構成比 column added right of 合計, to be used in all future reports.)
+
+- Totals use `¥12,345` format (thousands separators).
+- The last line is `総計: N件 ¥X` (N = included rows, X = included total).
+- After the report, add a short note listing the excluded 返品 rows (date, item, amount). Keep it brief.
+
+<!-- Improvement: 2026-12-08T05:58:45.836762+00:00 | Reason: User requested a 構成比 column in the table for all future reports -->
+```
+
+(b) の修正の差分（要点）:
+
+```diff
+-| カテゴリ | 件数 | 合計 |
+-|---|---|---|
+-| <category> | <n> | ¥12,345 |
++| カテゴリ | 件数 | 合計 | 構成比 |
++|---|---|---|---|
++| <category> | <n> | ¥12,345 | 59.4% |
++- 構成比 = カテゴリ合計 ÷ 総計 (included rows only), as a % with 1 decimal place. ...
++- (User-confirmed 2026-12: 構成比 column added right of 合計, to be used in all future reports.)
+```
+
+品質の評価:
+
+- 良い点: 名前は短い kebab-case でクラス単位（`monthly-sales-report`）。月を `YYYY-MM` に一般化し、入力の癖（コメント行・`¥` と桁区切り・返品）と、利用者が確かめた規則を分けて書いている。具体的な金額や品目は書いていない。修正は指示文どおり targeted な `old_string`/`new_string` で、構成を保った。秘密情報・個人情報は含まない。
+- 過剰適合・注意点: (1) 表の例の行に今回の値（`59.4%`）が入った。(2) 「(User-confirmed 2026-12: ...)」という日付入りの経緯の行が本文に入った（指示文の「会話の記録にしない」に反する軽微な例）。(3) (a-1) の単発では作らず、利用者が方針を確かめてから作った。妥当な判断だが、単発の CLI ではスキルが作られにくい。(4) 汎用の手順として `calculator` を使うよう書いたため、1 回の報告で `calculator` を 6〜14 回呼び、問い合わせが増えた（1 ターン 4〜6 回）。
+- Hermes との差（率直に）: (1) Hermes は会話中の作成・修正（`skill_manage`）を主にし、見直しは「前回の見直しからの道具ラウンド数」で数えるが、この実装はターンごとに数える（再接続をまたいだ数え方を持たないため）。(2) Hermes の見直しは記憶とスキルの両方を扱い、利用者に要約を出すが、この実装の見直しはスキルだけで、gateway では要約がサーバーの標準出力に出るだけ（GUI には届かない）。(3) Hermes は `skill_view` で段階的に読むが、この実装の会話側は `read_skill`（全文）だけ。(4) Hermes には作成の上限・説明文の文字数の検査（linter）があるが、この実装は名前・説明・本文の有無と既存の監査だけ。(5) 実機の判断の質は今回の 1 種類の作業でしか見ていない。
+
+##### 検証
+
+- `cargo fmt --all -- --check` が通る。`cargo clippy -p zeroclaw-config -p zeroclaw-runtime -p zeroclaw-gateway --all-targets -- -D warnings -A clippy::nonminimal_bool` が `Finished`（警告なし）。
+- `cargo test -p zeroclaw-runtime --lib -- skills:: tools::skill_manage tools::tests::all_tools agent::prompt:: agent::system_prompt:: skill_hook streamed_agent_turn run_native_compat_turn run_supplied_only_turn skill_review`: `test result: ok. 409 passed; 0 failed`。新規の 17 件を名前で確認（`... 17 passed; 0 failed`）。
+- `cargo test -p zeroclaw-runtime -p zeroclaw-config -p zeroclaw-gateway --lib`: config `test result: ok. 2101 passed; 0 failed`、gateway `test result: ok. 967 passed; 0 failed; 1 ignored`、runtime `test result: FAILED. 6467 passed; 2 failed; 10 ignored`。落ちた 2 件は `relay::local_dial_tests::a_closed_route_releases_a_dial_parked_on_a_stalled_listener` と `a_dial_that_never_connects_ends_on_its_own_budget`（`could not stall a loopback connect: the listener backlog never filled`）で、S2 以降の既知の失敗と同じ名前・同じ文言（§8.5。今回の変更と無関係のため、v0.5.0 の worktree での再確認はしていない）。
+- 各 commit を単独ではビルドしていない（最後の状態でだけ fmt・clippy・テストを通した）。本家への PR にするときは、ブランチごとに再確認が要る。
+- Web の管理画面の型（`web/src/lib/api-generated.ts` 等）は `.gitignore` 済みの生成物で、`cargo web gen-api` で新しい設定キーが入ることを確認した（commit 対象なし）。
+
 ---
 
 ## 9. 未決事項
@@ -402,6 +508,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 
 | ID | 論点 | 選択肢 | AI の推奨 |
 |---|---|---|---|
+| Q13 | `skill_manage`・`read_skill` を利用者の設定で自動承認にするか（S6） | (a) 自動承認（`auto_approve` に追加。書き込みは `skills/` の中だけ、変更前の版が残り `restore` で戻せる） (b) 毎回確認（gateway では GUI に承認の要求が届く。CLI 単発では確認できず拒否される） | (a)。S6 で利用者の設定に入れた（戻すには `auto_approve` から 2 つを消す）。確認をお願いしたい |
 | Q11 | `ChatResponse.usage` を載せる方法（§8.5） | (a) `claude_cli` で `chat` を上書き（Q9 の決定に反する。既定の XML 付加の複製が要る） (b) 本家の `ModelProvider` に `chat_with_history_usage`（既定は usage なし）を足し、既定の `chat` から呼ぶ（本家への別 PR） (c) 載せない（DEBUG ログで足りる） | (c) を当面維持。課金・予算の計測が必要になったら (b) を本家に提案 |
 
 ---
@@ -415,6 +522,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
 | ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
 | ikotera-v0.4.0 | 2026-12-03 | S3 完了。スキルの自動作成の取りこぼし（`<invoke>` 形式）と自動改善の不発火（`[Tool results]`）を本家側で修正し、`claude_cli` で自動作成・自動改善が走ることを実機で確認。取り消しの可否・品質の所見・計測を記録。詳細は §8.6 |
+| ikotera-v0.6.0 | 2026-12-08 | S6 完了。会話中の `skill_manage`（作成・targeted な修正・取り消し）と指示文（`in_conversation`）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332 の gateway 部分）。利用者の設定を compact・会話中の改善・機械的な自動作成 off に変更。詳細は §8.8 |
 | ikotera-v0.5.0 | 2026-12-04 | S5 完了。`~/.local/bin/zeroclaw` への入れ替え、日常用の設定、スキルの git 管理、使い方メモ・更新スクリプト、本家への PR 用の 4 ブランチ（作成はしていない）と本文の下書き。S4 は見送り（Q12）。詳細は §8.7 |
 
 ---
@@ -450,6 +558,11 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S3 実機: 自動改善（見直し fork） | haiku、`cooldown_secs = 0`・`nudge_interval_iterations = 1`、メイン 3 回 + 見直し 3 回（`skill_view` → `skill_manage patch` → 終了） | 追加の問い合わせ 3 回、合計 17.15 秒、最大 RSS 約 252 MB（逐次のため増えない） |
 | 2026-12-03 | S2 実機: 3 ターン（約 90 KB を 3 回） | `context_window = 200000`、問い合わせ 6 回 | 11.5 秒、最大 RSS 約 251 MB、入力トークン 約 21,200 → 約 51,500（横ばい）、トリムなし |
 | 2026-12-04 | S5 実機: 日常設定（`sonnet`、`context_window = 200000`）での一言応答 | release ビルド（LTO なし）、`claude` 2.1.311、`zeroclaw agent -a main -m PONG`、問い合わせ 1 回 | 1.54 秒、最大 RSS 約 234 MB（`/usr/bin/time -l`、子を含む） |
+| 2026-12-08 | S6 実機: CLI 対話 2 ターン（月次報告 → 方針の確認でスキルを作成） | sonnet、compact、`in_conversation = true` | 問い合わせ 4 回、20.9 秒、最大 RSS 約 216 MB（子を含む） |
+| 2026-12-08 | S6 実機: CLI 対話 2 ターン（スキルを読んで報告 → 書式の修正でスキルを patch） | 同上 | 問い合わせ 6 回、569 秒（1 回が約 9 分、原因未特定。他は 3〜8 秒）、最大 RSS 約 247 MB |
+| 2026-12-08 | S6 実機: gateway の待機 | `zeroclaw gateway start`（release、LTO なし）、会話なし | Physical footprint 15.6 MB（`vmmap --summary`）、60 秒の CPU 0.02 秒（`ps -o time=` の増分）。会話の後も 60 秒 0.02 秒、footprint 20.0 MB |
+| 2026-12-08 | S6 実機: gateway に 3 つの会話を同時に流す（月次報告×3） | sonnet、`nudge_interval_iterations = 2`、`auto_save` on、3 秒ごとに採取 | 各 31〜37 秒で正答。zeroclaw の footprint のピーク 26.1 MB（`vmmap` の peak。3 秒ごとの採取の最大 23.7 MB）。`claude` の子は最大 3 個同時、子の RSS 合計の最大 約 365 MB（2 個のとき）。問い合わせ 18 回（会話と見直しで 15、記憶の整理で 3。見直しと会話はシステムプロンプトが同じで区別できない）。見直しは 1 回だけ走り、2 回は同時実行の上限で飛ばした |
+| 2026-12-08 | S6 実機: 自己改善の追加の問い合わせ | (c)(d) の gateway | 見直し 1 回あたり約 1〜3 回（`skill_view` → `skill_manage` → 終了）。応答の後に裏で走るため、利用者への応答時間は増えない。会話中の `skill_manage` は 1 回の道具ラウンド（問い合わせ +1 回）で、(a-2)(b) とも 1 回 |
 
 ---
 
@@ -477,6 +590,12 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-04 | 本家への PR を出すとき、1 つの機能の前提になる挙動不変のリファクタは別 PR にして stacked にする（本家の 1 PR 1 関心事）。PR 用ブランチは、PLAN.md・個人用の文書への参照を doc コメントに残さない（上流に無いパスを指す） | S5 | 候補 |
 | 2026-12-04 | 「fmt・clippy が通った」と書いた記録でも、後から別のブランチで確かめると通らないことがある（S3 の review.rs のテスト）。PR 用ブランチは切った後に必ず fmt・clippy・テストを再実行する | S5 | 候補 |
 | 2026-12-04 | 常駐化（S4）は、計測値（短縮 0.7 秒 vs 待機中の CPU が上限超え）で見送りを判断できた。省資源が方針のツールでは、速さの改善より待機負荷の方を優先して判断する | S4 | 候補 |
+| 2026-12-08 | 自己改善は「作業中のエージェントが自分で作る・直す」（会話中の `skill_manage`＋指示文）を主にし、ターン後の見直しは補助にする。実機では、利用者が方針を確かめた直後・書式を直した直後に、エージェントがその場でスキルを作り・直した。見直しだけでは、ターンの道具ラウンドが閾値に届かない訂正のターンを拾えない | S6 | 候補 |
+| 2026-12-08 | 指示文の有無は設定値ではなく「その回の道具一覧に `skill_manage` があるか」で決めると、道具と指示がずれない（設定 → 道具の登録 → 指示文、の一方向）。ただし「すべて利用可能」とみなす呼び出し口があるので、道具の説明の一覧にもあることを条件に足す | S6 | 候補 |
+| 2026-12-08 | 見直しの発火を会話全体の道具数で数えると、gateway のように履歴が長く・保存時に道具の行が落ちる経路で、数がずれたり毎ターン発火したりする。そのターンの道具ラウンドで数えると CLI の単発と同じ意味になる | S6 | 候補 |
+| 2026-12-08 | 本家の機械的なスキル自動作成は、名前を依頼文の ASCII の slug から作るため、日本語の依頼では作られない（コードの読み取り）。日本語で使うなら、名前はモデルに決めさせる（会話中の `create`）方がよい | S6 | 候補 |
+| 2026-12-08 | 会話中の修正の後、見直しが同じスキルを書き換えようとすると、クールダウン（`updated_at` から 1 時間）で止まる。利用者の直した内容が直後の見直しで上書きされない。会話側にはクールダウンを掛けない | S6 | 候補 |
+| 2026-12-08 | gateway のターン後に、記憶の整理（`auto_save`）とスキルの見直しがそれぞれ `claude` を起動する。同時に多数の会話が来ても子プロセスが積み上がらないよう、見直しはプロセスで 1 つまでにした（記憶の整理は本家のまま制限なし） | S6 | 候補 |
 
 ---
 
@@ -492,3 +611,5 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | 2026-12-03 | S0 の計測・実メッセージの記録（`docs/ikotera/s0/`）。§1.3・§4.2 に S0 の推奨を追記（決定は利用者の確認後）、§6・§11.2・§12 を更新。版は上げない |
 | 2026-12-04 | S4 見送り（Q12）、S5 完了（ikotera-v0.5.0）。§8.7 を追加し、§8.2・§9（Q6・Q7 を決定済みに、Q12 追加）・§10・§11.2・§12 を更新。入れ替え先 `~/.local/bin/zeroclaw`、日常設定、スキルの git 管理、PR 用 4 ブランチと本文の下書き |
 | 2026-12-04 | 本家に PR #13008・#13009 を作成（§9.1 Q7 を更新）。`claude_cli` は出さない |
+| 2026-12-08 | R-003〜R-006 を転記し、S6・S7 を追加 |
+| 2026-12-08 | S6 完了（ikotera-v0.6.0）。§8.8 を追加し、§3・§5・§7.3・§8.2・§9.2（Q13）・§10・§11.2・§12 を更新 |
