@@ -570,6 +570,16 @@ fn warn_metadata_drift(skill_dir: &Path, toml_skill: &Skill, md_path: &Path) {
 
 /// Infer the directory/file stem a dropped/loaded skill is named after when its
 /// manifest can't be (or wasn't) read.
+/// Dot-prefixed entries in a skills directory are bookkeeping, not skills:
+/// a `.git` repository that versions the skills, the `.archive/` folder that
+/// `skill_manage archive` moves retired skills into, or editor state. Auditing
+/// them as skills only produces spurious "skill was skipped" warnings (a
+/// `.git/hooks/*.sample` file is a shell script).
+fn is_hidden_skill_entry(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
 fn dir_stem(path: &Path) -> String {
     path.file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -807,7 +817,7 @@ fn load_skills_from_directory_uncached(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || is_hidden_skill_entry(&path) {
             continue;
         }
 
@@ -938,7 +948,7 @@ fn load_open_skills_from_directory_uncached(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || is_hidden_skill_entry(&path) {
             continue;
         }
 
@@ -4928,6 +4938,41 @@ description = "fine"
             dropped[0].reason,
             SkillDropReason::ManifestParseError(_)
         ));
+    }
+
+    #[test]
+    fn workspace_dot_directories_are_not_loaded_or_reported_as_skills() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().unwrap();
+        let skills_dir = tmp.path().join("skills");
+        // A git repository versioning the skills: its sample hooks are shell
+        // scripts, which the audit would flag if `.git` were treated as a skill.
+        let hooks = skills_dir.join(".git").join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit.sample"), "#!/bin/sh\nexit 0\n").unwrap();
+        // A retired skill moved aside by `skill_manage archive`.
+        let archived = skills_dir.join(".archive").join("old");
+        std::fs::create_dir_all(&archived).unwrap();
+        std::fs::write(
+            archived.join("SKILL.md"),
+            "---\nname: old\ndescription: retired\n---\nbody\n",
+        )
+        .unwrap();
+        let live = skills_dir.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(
+            live.join("SKILL.md"),
+            "---\nname: live\ndescription: in use\n---\nbody\n",
+        )
+        .unwrap();
+
+        let (skills, dropped) = load_skills_from_directory_uncached(&skills_dir, false);
+        let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["live"]);
+        assert!(
+            dropped.is_empty(),
+            "dot directories must not be reported: {dropped:?}"
+        );
     }
 
     #[test]
