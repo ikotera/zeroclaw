@@ -1,8 +1,8 @@
 # zeroclaw（ikotera フォーク）計画書（PLAN）
 
 - 作成日: 2026-12-03
-- 状態: S6（自己改善の最小実装）完了。S7（持ち出し）計画済。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
-- 現在の版: ikotera-v0.6.0（§10）
+- 状態: S7（設定とスキルの持ち出し）完了。S6（自己改善の最小実装）完了。S4（セッションの使い回し）は見送り（Q12）。S0 の記録は [docs/ikotera/s0/](docs/ikotera/s0/README.md)
+- 現在の版: ikotera-v0.7.0（§10。バイナリは v0.6.0 のまま。v0.7.0 はスクリプトと文書だけ）
 - 参照アプリ: Hermes Agent（自己改善の挙動と、Claude Code 経由の接続 `claude-subscription-directsdk`）
 - 参考実装: 本家 zeroclaw-labs/zeroclaw（Apache-2.0 / MIT）。`crates/zeroclaw-providers/src/acp_cli/`・`grok_cli.rs`・`antigravity_cli.rs`。ACP アダプター `@agentclientprotocol/claude-agent-acp`（Zed 製）
 
@@ -127,8 +127,8 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | R-002 | ZeroClaw から公式 Claude Code 経由で Claude（Claude Max の枠）に接続する | 必須 | 完了 | S0〜S2、S5 | チャットでの依頼を転記。S0〜S2 完了、S4（常駐化）は見送り（Q12）、S5 で `~/.local/bin/zeroclaw` に入れ替え済み（§8.7）。本家への PR は準備済み・未作成（Q7） |
 | R-003 | Hermes の自己改善スキルを参考に、同等の機能を ZeroClaw にも実装する（まず最小実装を試す） | 必須 | 完了 | S6 | チャットでの依頼を転記（2026-12-08）。会話中のエージェントが `skill_manage` でスキルを作り・直す、指示文、gateway 経由の見直し（#11332）、変更前の版の保存 |
 | R-004 | teraclaw（ZeroClaw フォーク＋カスタム GUI）の gateway として使う | 必須 | 完了 | S6 | チャットでの依頼を転記（2026-12-08）。GUI は別リポジトリ（teraclaw）。このフォークは gateway（REST/WebSocket）を提供する。gateway 経由の会話でも自己改善が働くことを S6 で確かめた（§8.8）。gateway 側の見直しの要約は GUI に届かない（サーバーの標準出力のみ）。GUI 側は teraclaw の PLAN で扱う |
-| R-005 | スキルは dotfiles で他のエージェントと共有せず、teraclaw 専用のスキルとして管理する | 必須 | 計画済 | S7 | チャットでの依頼を転記（2026-12-08）。スキルの正本は ZeroClaw のエージェントの作業フォルダ |
-| R-006 | 他の環境やクラウドへ設定やスキルを持ち出すポータビリティを確保する | 必須 | 計画済 | S7 | チャットでの依頼を転記（2026-12-08）。持ち出すもの・持ち出さないものを決め、git のフォルダと導入スクリプトで移す |
+| R-005 | スキルは dotfiles で他のエージェントと共有せず、teraclaw 専用のスキルとして管理する | 必須 | 完了 | S7 | チャットでの依頼を転記（2026-12-08）。スキルの正本は ZeroClaw のエージェントの作業フォルダで、`~/.zeroclaw` の git で記録する（§8.9） |
+| R-006 | 他の環境やクラウドへ設定やスキルを持ち出すポータビリティを確保する | 必須 | 完了 | S7 | チャットでの依頼を転記（2026-12-08）。`scripts/ikotera-home.sh`（export・import）と git で移す。疑似的な別環境で確認、Linux・remote は未確認（§8.9） |
 
 ---
 
@@ -151,7 +151,7 @@ UI は作らない（本家の CLI・設定の型に合わせる）。挙動の�
 | S4 | セッションの再利用（毎回の起動を避ける）。**【見送り】**（Q12） | R-002 | 2回目以降の問い合わせの負荷が下がることを計測で示す。S0 の計測では短縮は起動の約 0.7 秒だけで、常駐すると待機中の CPU が §11.1 の上限を超えるため、利用者が見送りと決定（2026-12-03） | — |
 | S5 | 入れ替え（利用者が使う場所への配置）と本家への PR の準備。**【完了】**（詳細は §8.7） | R-001, R-002 | 手元の `zeroclaw` がこの版になる。PR 用のブランチ | ikotera-v0.5.0 |
 | S6 | 自己改善の最小実装: 会話中の `skill_manage`（作成・修正・取り消し）と指示文（設定でオンオフ）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332）、compact モード、自動作成の方針。**【完了】** | R-003, R-004 | 単体テスト（道具一覧に出る条件、書き込み先の制限、版の保存と取り消し、gateway 経路の発火、指示文の有無）と実機（CLI での作成・修正、gateway での見直し、計測）。§8.8 | ikotera-v0.6.0 |
-| S7 | 設定とスキルの持ち出し: 「teraclaw のホーム」の定義、git の管理、秘密情報の検査、別環境への導入スクリプト。**【計画済】** | R-005, R-006 | 疑似的な別環境へ export → import し、同じ設定・スキルで `zeroclaw status` が動き、スキルが読めること。export に秘密情報が含まれないこと。§8.9 | ikotera-v0.7.0 |
+| S7 | 設定とスキルの持ち出し: 「teraclaw のホーム」の定義、git の管理、秘密情報の検査、別環境への導入スクリプト。**【完了】** | R-005, R-006 | 疑似的な別環境へ export → import し、同じ設定・スキルで `zeroclaw status` が動き、スキルが読めること。export に秘密情報が含まれないこと。§8.9 | ikotera-v0.7.0 |
 
 ### 8.3 順序の根拠
 
@@ -484,6 +484,67 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 - 各 commit を単独ではビルドしていない（最後の状態でだけ fmt・clippy・テストを通した）。本家への PR にするときは、ブランチごとに再確認が要る。
 - Web の管理画面の型（`web/src/lib/api-generated.ts` 等）は `.gitignore` 済みの生成物で、`cargo web gen-api` で新しい設定キーが入ることを確認した（commit 対象なし）。
 
+##### 入れ替え（S6）
+
+- `scripts/ikotera-install.sh --no-pull`（release、LTO なし、Web の管理画面も再ビルド）で `~/.local/bin/zeroclaw` を入れ替えた。26 分 18 秒（同じ Mac で別のプロジェクトのビルドが並行して走り、負荷平均 20 超）。`zeroclaw --version` → `zeroclaw 0.9.0 (ikotera-v0.6.0)`。
+- 利用者の設定 `~/.zeroclaw/config.toml` を上の表のとおりに変更（変更前を `config.toml.bak-s6` に保存）。`zeroclaw agent -a main -m "Reply with exactly: PONG"` → `PONG`、8.24 秒、最大 RSS 約 183 MB。S5 の「skill '.git' was skipped」の警告は出なくなった。
+
+#### 8.9 S7 の詳細（設定とスキルの持ち出し）
+
+実施日: 2026-12-08。
+
+##### 「teraclaw のホーム」
+
+ZeroClaw の設定フォルダ（`~/.zeroclaw`）そのものを git のリポジトリにし、`.gitignore` の許可リストで持ち出すものだけを記録する。スキル・ペルソナのファイルは**今使っているファイルをそのまま記録する**（写しや symlink を作らない。正本は 1 つ）。`config.toml` だけは秘密と環境固有の値を含むので、除いた写し（`portable/config.toml`）を記録し、別の環境ではそこから作り直す。
+
+| 区分 | 対象 | 扱い |
+|---|---|---|
+| 持ち出す | `agents/<名前>/workspace/skills/`（スキル） | そのまま記録。`.history/`（変更前の版）と `.archive/` は記録しない（その環境だけの取り消し用） |
+| 持ち出す | `agents/<名前>/workspace/*.md`（IDENTITY・SOUL・USER・AGENTS・TOOLS・HEARTBEAT・MEMORY） | そのまま記録（USER.md 等は利用者の情報を含みうるため、remote は非公開に限る） |
+| 持ち出す | `config.toml` | `portable/config.toml` に写す。キーの名前に token・secret・password・api_key 等を含む行と、値が `enc2:`（暗号化された秘密）の行を除き、`$HOME` で始まる文字列を `~` にする。`import` で `~` をその環境の `$HOME` に戻す |
+| 持ち出さない | `.secret_key`、`config.toml` の `[gateway] paired_tokens`、`data/gateway-admin.token`、API キー等 | 秘密。各環境で作り直す（ペアリングはやり直す） |
+| 持ち出さない | `data/memory/`（brain.db）、`data/sessions/`、`data/state/`、`data/devices.db` | 環境ごとの状態。記憶の書き出し・取り込みのコマンドが本家に無い（`zeroclaw memory list` で見るだけ） |
+| 持ち出さない | `claude-cwd/`、`claude` のログイン情報 | `import` が空の `claude-cwd` を作る（権限 700）。ログインは各環境で行う |
+| 持ち出さない | エージェントが作業フォルダに書いたその他のファイル、`.home-migrated/`、`config.toml.bak-*` | 記録しない |
+
+- 絶対パスの設定値: 利用者の設定では `[providers.models.claude_cli.default] working_directory` だけ。本家の `working_directory` は絶対パス必須で `~` を展開しないため、写しでは `~/...` と書き、`import` で絶対パスに戻す。エージェントの作業フォルダ（`[agents.<名前>.workspace] path`）は書かずに既定（設定フォルダからの相対）のままにするのが持ち出しやすい。
+- symlink を使わなかった理由（コードで確認）: スキルのフォルダを symlink にする案は、`skill_manage` が skills の根を `canonicalize` して比べるので動くが、スキルの各フォルダ・`SKILL.md`・`.history` の symlink は拒否する作りで（S6 で追加した検査を含む）、file_read 等の `workspace_only` の道具からは作業フォルダの外に見える。設定フォルダ自体を git にすれば symlink が要らない。`skill_bundles` に向ける案は、`skill_manage`・見直しが bundle に書けない（#11333）ので自己改善と両立しない。
+
+##### 仕組み（`scripts/ikotera-home.sh`、bash・git・awk・sed・grep だけで動く）
+
+| コマンド | 内容 |
+|---|---|
+| `init` | 設定フォルダで `git init`、許可リストの `.gitignore`・`README.md`・pre-commit フックを置き、既存の `skills/.git` を `.home-migrated/` へ移して（消さない）、最初の `export` |
+| `export [-m 文]` | `portable/config.toml` を作り直し、記録するファイルを秘密の検査にかけてから commit。スキルの変更もこれで記録する |
+| `import` | `portable/config.toml` から `config.toml` を作る（`~` を展開、既存の `config.toml` は `config.toml.bak-<日時>` に退避し、そのトークンの行を同じ節に引き継ぐ、`working_directory` を作り権限 700） |
+| `status` | 未記録の変更と、`config.toml` が写しより新しいか |
+| `check` | 記録済み・ステージ済みのファイルの秘密の検査 |
+
+- 秘密の検査（`export` と pre-commit フックの二重）: `config.toml`・`.secret_key`・`data/`・`*.db`・`*auth-profiles*`・`*.token`・`claude-cwd/` の混入を拒否。内容は `enc2:`・`sk-ant-`・`sk-…`・GitHub のトークン・Slack のトークン・AWS のキー・秘密鍵の見出しの形を拒否。`portable/config.toml` には資格情報の名前のキーが無いことも確かめる。
+- 自己改善との関係: スキルを直すたびの版は S6 の `skills/.history/`（エージェントが `restore` で戻す、その環境だけ）、区切りの記録は git（利用者が `export`、別の環境へ移る）。自動の commit はしていない（常駐の仕組みを足すなら利用者の確認が要る。§9.2 Q14）。
+- `scripts/ikotera-skills-snapshot.sh` は `ikotera-home.sh export` を呼ぶだけにした。
+- GitHub の非公開リポジトリは作っていない（利用者の確認が要る）。remote を足す手順は [usage.md](docs/ikotera/usage.md) に書いた。
+
+##### 移行（利用者の `~/.zeroclaw`）
+
+- `git init`（リポジトリだけの `user.email` を GitHub の noreply にした）→ `ikotera-home.sh init`。S5 の `skills/.git`（空の初期 commit `chore: initial (empty) skills snapshot` のみ）は `.home-migrated/skills-git-main-<日時>/` に移し、履歴を `git --git-dir=... log` で読めることを確かめた。
+- 記録されたのは `.gitignore`・`README.md`・ペルソナの 7 ファイル・`portable/config.toml` の 10 ファイル（スキルはまだ無い）。`portable/config.toml` では `paired_tokens` の行が除かれ（`ikotera-home: left out paired_tokens`）、`working_directory = "~/.zeroclaw/claude-cwd"` になった。
+
+##### 検証（疑似的な別環境。scratch に `HOME` を切り替えた 2 台）
+
+| 手順 | 結果 |
+|---|---|
+| 「A」: 利用者のホームを clone し、S6 の実機で作られた `monthly-sales-report` を足して `HOME=A ikotera-home.sh export` | commit された（`skill from machine A`） |
+| 「B」: A を clone して `HOME=B ikotera-home.sh import` | `config.toml rendered for <B>`。`working_directory` が B の絶対パスになり、`claude-cwd` が権限 700 で作られた |
+| `HOME=B zeroclaw status` | B の `config.toml` を読み、提供元 `claude_cli.default`・モデル `sonnet` を表示 |
+| `HOME=B zeroclaw skills list --agent main` | `monthly-sales-report` を読み込んだ（`Installed skills (2)`、もう 1 つは組み込みの `zeroclaw-docs`） |
+| B の記録済みファイルの grep（`enc2:`・`paired_tokens`・`sk-ant-`・秘密鍵の見出し） | 該当なし |
+| 利用者のホームの `ikotera-home.sh check` と、記録済みファイルの grep（上記＋実パス） | `check: no secret-like content`、該当なし |
+| pre-commit フック（scratch の写しで `config.toml`・`.secret_key` を `git add -f` して commit） | `refusing local-only file` で拒否された |
+| トークンの引き継ぎ（A の `config.toml` に偽の `paired_tokens = ["enc2:FAKE"]` を足して `import` → `export`） | `config.toml` の `[gateway]` に残り、`portable/config.toml` には入らなかった |
+
+- 確かめていないこと: Linux での実行（bash 前提で書き、GNU の拡張は使っていないが、Linux では試していない）。GitHub への push と、別の実機での clone。記憶の持ち出し（手段が無い）。
+
 ---
 
 ## 9. 未決事項
@@ -509,6 +570,8 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 | ID | 論点 | 選択肢 | AI の推奨 |
 |---|---|---|---|
 | Q13 | `skill_manage`・`read_skill` を利用者の設定で自動承認にするか（S6） | (a) 自動承認（`auto_approve` に追加。書き込みは `skills/` の中だけ、変更前の版が残り `restore` で戻せる） (b) 毎回確認（gateway では GUI に承認の要求が届く。CLI 単発では確認できず拒否される） | (a)。S6 で利用者の設定に入れた（戻すには `auto_approve` から 2 つを消す）。確認をお願いしたい |
+| Q14 | スキルの変更を自動で git に記録するか（S7） | (a) 手動（`ikotera-home.sh export`。今の状態） (b) launchd・systemd のタイマーで定期的に `export` (c) teraclaw の GUI から区切りで呼ぶ | (a) を維持し、teraclaw の GUI ができたら (c)。常駐を足すと待機負荷が増える |
+| Q15 | 「teraclaw のホーム」を GitHub の非公開リポジトリに push するか（S7） | (a) する（別の環境へ `git clone` で移せる） (b) しない（USB 等で `.git` ごと運ぶ） | (a)。リポジトリ名と作成は利用者が決める（手順は usage.md） |
 | Q11 | `ChatResponse.usage` を載せる方法（§8.5） | (a) `claude_cli` で `chat` を上書き（Q9 の決定に反する。既定の XML 付加の複製が要る） (b) 本家の `ModelProvider` に `chat_with_history_usage`（既定は usage なし）を足し、既定の `chat` から呼ぶ（本家への別 PR） (c) 載せない（DEBUG ログで足りる） | (c) を当面維持。課金・予算の計測が必要になったら (b) を本家に提案 |
 
 ---
@@ -522,6 +585,7 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 | ikotera-v0.2.0 | 2026-12-03 | S1 完了。提供元 `claude_cli` のコア（設定の型、起動、1回の会話、取り消し、エラーの扱い、単体テストと実機の確認）。詳細は §8.4 |
 | ikotera-v0.3.0 | 2026-12-03 | S2 完了。長い会話・複数の道具結果の実機確認、トランスクリプトの枠タグのエスケープ、大きな履歴の単体テスト、`context_window` 推奨の文書化。詳細は §8.5 |
 | ikotera-v0.4.0 | 2026-12-03 | S3 完了。スキルの自動作成の取りこぼし（`<invoke>` 形式）と自動改善の不発火（`[Tool results]`）を本家側で修正し、`claude_cli` で自動作成・自動改善が走ることを実機で確認。取り消しの可否・品質の所見・計測を記録。詳細は §8.6 |
+| ikotera-v0.7.0 | 2026-12-08 | S7 完了。`~/.zeroclaw` を git の「teraclaw のホーム」にし（許可リスト、秘密の検査、pre-commit フック）、`scripts/ikotera-home.sh`（init・export・import・status・check）で別の環境へ移せるようにした。利用者の `~/.zeroclaw` を移行（S5 のスキルの git は退避して保存）。詳細は §8.9 |
 | ikotera-v0.6.0 | 2026-12-08 | S6 完了。会話中の `skill_manage`（作成・targeted な修正・取り消し）と指示文（`in_conversation`）、変更前の版の保存、ドットで始まるフォルダの除外、gateway 経由のターン後の見直し（#11332 の gateway 部分）。利用者の設定を compact・会話中の改善・機械的な自動作成 off に変更。詳細は §8.8 |
 | ikotera-v0.5.0 | 2026-12-04 | S5 完了。`~/.local/bin/zeroclaw` への入れ替え、日常用の設定、スキルの git 管理、使い方メモ・更新スクリプト、本家への PR 用の 4 ブランチ（作成はしていない）と本文の下書き。S4 は見送り（Q12）。詳細は §8.7 |
 
@@ -595,6 +659,8 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 | 2026-12-08 | 見直しの発火を会話全体の道具数で数えると、gateway のように履歴が長く・保存時に道具の行が落ちる経路で、数がずれたり毎ターン発火したりする。そのターンの道具ラウンドで数えると CLI の単発と同じ意味になる | S6 | 候補 |
 | 2026-12-08 | 本家の機械的なスキル自動作成は、名前を依頼文の ASCII の slug から作るため、日本語の依頼では作られない（コードの読み取り）。日本語で使うなら、名前はモデルに決めさせる（会話中の `create`）方がよい | S6 | 候補 |
 | 2026-12-08 | 会話中の修正の後、見直しが同じスキルを書き換えようとすると、クールダウン（`updated_at` から 1 時間）で止まる。利用者の直した内容が直後の見直しで上書きされない。会話側にはクールダウンを掛けない | S6 | 候補 |
+| 2026-12-08 | 設定フォルダの一部だけを持ち出すなら、写しや symlink を作るより、設定フォルダ自体を git にして `.gitignore` を許可リストにする方が、正本が 1 つで済む。秘密を含む設定ファイルだけは「除いた写し＋各環境での再生成」にする | S7 | 候補 |
+| 2026-12-08 | 設定の写しから秘密を除くときは、値の形（`enc2:` 等）とキーの名前（token・secret 等）の両方で落とし、取り込み時は既存のファイルからその行を同じ節に戻す。一方向の削除だけだと、取り込みのたびにペアリングがやり直しになる | S7 | 候補 |
 | 2026-12-08 | gateway のターン後に、記憶の整理（`auto_save`）とスキルの見直しがそれぞれ `claude` を起動する。同時に多数の会話が来ても子プロセスが積み上がらないよう、見直しはプロセスで 1 つまでにした（記憶の整理は本家のまま制限なし） | S6 | 候補 |
 
 ---
@@ -613,3 +679,4 @@ Use when the user asks for the monthly sales report (月次報告) from `data/sa
 | 2026-12-04 | 本家に PR #13008・#13009 を作成（§9.1 Q7 を更新）。`claude_cli` は出さない |
 | 2026-12-08 | R-003〜R-006 を転記し、S6・S7 を追加 |
 | 2026-12-08 | S6 完了（ikotera-v0.6.0）。§8.8 を追加し、§3・§5・§7.3・§8.2・§9.2（Q13）・§10・§11.2・§12 を更新 |
+| 2026-12-08 | S6 の入れ替えと利用者の設定の変更を §8.8 に記録。S7 完了（ikotera-v0.7.0）。§8.9 を追加し、§7.3・§8.2・§9.2（Q14・Q15）・§10・§12 を更新 |
