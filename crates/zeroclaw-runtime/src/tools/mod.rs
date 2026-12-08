@@ -2776,6 +2776,25 @@ fn all_tools_with_runtime_on_thread(
         );
     }
 
+    // Conversation-time skill curation (opt-in): the agent may create and fix
+    // its own workspace skills while it works. Writes stay under the agent's
+    // `<workspace>/skills/`, pass the same audit as the review fork, and keep
+    // the previous version, so every change can be restored.
+    let skill_improvement = &root_config.skills.skill_improvement;
+    if skill_improvement.enabled
+        && skill_improvement.in_conversation
+        && select_tool!(skill_manage::SKILL_MANAGE_TOOL_NAME)
+    {
+        register_tool!(
+            skill_manage::SKILL_MANAGE_TOOL_NAME,
+            Arc::new(skill_manage::SkillManageTool::for_conversation(
+                root_config.agent_workspace_dir(agent_alias),
+                skill_improvement.clone(),
+                root_config.skills.allow_scripts,
+            ))
+        );
+    }
+
     #[cfg(feature = "tools-external")]
     if browser_config.enabled && select_tool!("browser_open") {
         // Add legacy browser_open tool for simple URL opening
@@ -8035,6 +8054,60 @@ permissions = ["http_client"]
         .tools;
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"read_skill"));
+    }
+
+    #[test]
+    fn all_tools_registers_skill_manage_only_for_in_conversation_curation() {
+        let names_for = |enabled: bool, in_conversation: bool| -> Vec<String> {
+            let tmp = TempDir::new().unwrap();
+            let security = Arc::new(SecurityPolicy::default());
+            let mem_cfg = MemoryConfig {
+                backend: "markdown".into(),
+                ..MemoryConfig::default()
+            };
+            let mem: Arc<dyn Memory> =
+                Arc::from(zeroclaw_memory::create_memory(&mem_cfg, tmp.path(), None).unwrap());
+            let browser = BrowserConfig::default();
+            let http = zeroclaw_config::schema::HttpRequestConfig::default();
+            let mut cfg = test_config(&tmp);
+            cfg.skills.skill_improvement.enabled = enabled;
+            cfg.skills.skill_improvement.in_conversation = in_conversation;
+            all_tools(
+                Arc::new(cfg.clone()),
+                &security,
+                &zeroclaw_config::schema::RiskProfileConfig::default(),
+                "test-agent",
+                mem,
+                None,
+                None,
+                &browser,
+                &http,
+                &zeroclaw_config::schema::WebFetchConfig::default(),
+                tmp.path(),
+                &HashMap::new(),
+                None,
+                &cfg,
+                None,
+                false,
+                None,
+            )
+            .expect("tool registry builds")
+            .tools
+            .iter()
+            .map(|t| t.name().to_string())
+            .collect()
+        };
+        let has = |names: &[String]| names.iter().any(|n| n == "skill_manage");
+        assert!(!has(&names_for(false, false)), "off by default");
+        assert!(
+            !has(&names_for(true, false)),
+            "the review alone keeps it in the fork"
+        );
+        assert!(
+            !has(&names_for(false, true)),
+            "in_conversation requires enabled"
+        );
+        assert!(has(&names_for(true, true)));
     }
 
     #[test]

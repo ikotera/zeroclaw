@@ -487,6 +487,12 @@ pub fn build_system_prompt_with_mode_and_effective_tools(
     }
 
     // ── 3. Skills (full or compact, based on config) ─────────────
+    // Both the registry-backed availability check and the turn's tool list
+    // must carry it: some callers pass an always-true availability closure.
+    let skill_manage_available = {
+        let name = crate::tools::skill_manage::SKILL_MANAGE_TOOL_NAME;
+        is_tool_available(name) && tools.iter().any(|(tool, _)| *tool == name)
+    };
     if !skills.is_empty() {
         prompt.push_str(&crate::skills::skills_to_prompt_with_mode_and_availability(
             skills,
@@ -495,6 +501,13 @@ pub fn build_system_prompt_with_mode_and_effective_tools(
             is_tool_available,
         ));
         prompt.push_str("\n\n");
+    }
+    // ── 3a. Skill curation (only when the agent can manage skills) ──
+    if skill_manage_available {
+        prompt.push_str(&crate::skills::skill_curation_guidance(
+            read_skill_available,
+        ));
+        prompt.push('\n');
     }
 
     // ── 4. Workspace ────────────────────────────────────────────
@@ -2286,5 +2299,38 @@ mod tests {
             !prompt.contains("Full autonomy removes the approval prompt"),
             "must not claim Full unconditionally removes prompts"
         );
+    }
+
+    #[test]
+    fn skill_curation_guidance_follows_skill_manage_availability() {
+        let workspace = tempfile::TempDir::new().expect("tempdir");
+        let build = |tools: &[(&str, &str)]| {
+            build_system_prompt_with_mode_and_autonomy(
+                workspace.path(),
+                "local-model",
+                tools,
+                &[],
+                None,
+                None,
+                Some(&zeroclaw_config::schema::RiskProfileConfig::default()),
+                false,
+                SkillsPromptInjectionMode::Compact,
+                false,
+                0,
+                true,
+                false,
+                None,
+            )
+        };
+        let without = build(&[("file_read", "Read files")]);
+        assert!(!without.contains("## Skill Curation"));
+        let with = build(&[
+            ("file_read", "Read files"),
+            ("read_skill", "Load skill instructions"),
+            ("skill_manage", "Create or fix skills"),
+        ]);
+        assert!(with.contains("## Skill Curation"));
+        assert!(with.contains("read_skill(name)"));
+        assert!(with.contains("never secrets"));
     }
 }

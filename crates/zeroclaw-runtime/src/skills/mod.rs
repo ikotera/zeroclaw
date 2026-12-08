@@ -1796,6 +1796,43 @@ pub fn skills_to_prompt_with_mode(
     skills_to_prompt_with_mode_and_availability(skills, workspace_dir, mode, |_| true)
 }
 
+/// System-prompt guidance for conversation-time skill curation. Rendered only
+/// when `skill_manage` is callable in the turn's registry, which happens only
+/// when `[skills.skill_improvement] in_conversation` is on, so the registry is
+/// the single source of truth for whether the agent is told to curate skills.
+///
+/// The wording follows the skill guidance of Hermes Agent (Nous Research, MIT
+/// License: `agent/prompt_builder.py`, the `## Skills` block and
+/// `SKILLS_GUIDANCE`), adapted to ZeroClaw's `read_skill` / `skill_manage`.
+pub(crate) fn skill_curation_guidance(read_skill_available: bool) -> String {
+    let load = if read_skill_available {
+        "load it with `read_skill(name)` when its instructions are not shown inline, and follow it"
+    } else {
+        "follow its instructions"
+    };
+    format!(
+        "## Skill Curation\n\n\
+         Skills are your procedural memory: short, reusable instructions for a class of recurring \
+         task, kept under `skills/<slug>/SKILL.md` in your workspace.\n\n\
+         - Before you start a task, check the available skills. If one is even partly relevant, \
+         {load}.\n\
+         - When the work needed steps that were not obvious (an order of operations, a required \
+         output format, a pitfall and its fix), record them with `skill_manage` so the next \
+         similar task starts from them.\n\
+         - When a skill you used was wrong or incomplete, or the user corrected how this kind of \
+         task should be done, fix that skill right away with `skill_manage` (`action=patch`, \
+         preferably a targeted `old_string` / `new_string` edit).\n\
+         - Prefer improving an existing skill over creating a new one. Create a skill only when \
+         none covers the class of task.\n\
+         - Name a skill with a short lowercase kebab-case name for the class of task \
+         (`csv-report`, not `summarize-march-sales-csv`), with a one-line description.\n\
+         - Write a general procedure, not a log of this conversation: no one-off details or data, \
+         and never secrets, credentials, tokens, or personal information.\n\
+         - Every change keeps the previous version. If the user asks to undo a skill change, use \
+         `action=restore`.\n"
+    )
+}
+
 /// Build the available-skills prompt while checking callable names against the
 /// effective tool surface. Tools that fail this availability check remain in
 /// descriptive metadata so the skill and its instructions are not dropped.

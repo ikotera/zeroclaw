@@ -504,16 +504,32 @@ impl PromptSection for SkillsSection {
     }
 
     fn build(&self, ctx: &PromptContext<'_>) -> Result<String> {
+        let read_skill_available = ctx.tools.iter().any(|tool| tool.name() == "read_skill");
         let mode = crate::skills::skills_prompt_mode_with_loader_fallback(
             ctx.skills_prompt_mode,
-            ctx.tools.iter().any(|tool| tool.name() == "read_skill"),
+            read_skill_available,
         );
-        Ok(crate::skills::skills_to_prompt_with_mode_and_availability(
+        let mut out = crate::skills::skills_to_prompt_with_mode_and_availability(
             ctx.skills,
             ctx.workspace_dir,
             mode,
             |name| ctx.tools.iter().any(|tool| tool.name() == name),
-        ))
+        );
+        // Conversation-time skill curation, only when the agent can manage
+        // skills (`[skills.skill_improvement] in_conversation`).
+        if ctx
+            .tools
+            .iter()
+            .any(|tool| tool.name() == crate::tools::skill_manage::SKILL_MANAGE_TOOL_NAME)
+        {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(&crate::skills::skill_curation_guidance(
+                read_skill_available,
+            ));
+        }
+        Ok(out)
     }
 }
 
@@ -1251,6 +1267,44 @@ mod tests {
         // Registered tools (shell kind) appear under <callable_tools> with prefixed names.
         assert!(output.contains("<callable_tools"));
         assert!(output.contains("<name>deploy__release_checklist</name>"));
+    }
+
+    #[test]
+    fn skills_section_adds_curation_guidance_only_with_skill_manage() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ctx_with = |tools: &[Box<dyn Tool>]| {
+            let ctx = PromptContext {
+                workspace_dir: tmp.path(),
+                agent_workspace_dir: tmp.path(),
+                model_name: "test-model",
+                tools,
+                skills: &[],
+                skills_prompt_mode: zeroclaw_config::schema::SkillsPromptInjectionMode::Compact,
+                identity_config: None,
+                interaction: None,
+                dispatcher_instructions: "",
+                hidden_builtin_names: None,
+                sends_native_tool_specs: false,
+                security_summary: None,
+                autonomy_level: AutonomyLevel::Supervised,
+                inject_memory: true,
+                shell_profile: None,
+            };
+            SkillsSection.build(&ctx).unwrap()
+        };
+        let none: Vec<Box<dyn Tool>> = vec![];
+        assert_eq!(ctx_with(&none), "");
+        let with_manage: Vec<Box<dyn Tool>> = vec![Box::new(
+            crate::tools::skill_manage::SkillManageTool::for_conversation(
+                tmp.path().to_path_buf(),
+                zeroclaw_config::schema::SkillImprovementConfig::default(),
+                false,
+            ),
+        )];
+        let out = ctx_with(&with_manage);
+        assert!(out.contains("## Skill Curation"), "{out}");
+        // Without `read_skill` the guidance does not point at it.
+        assert!(!out.contains("read_skill(name)"));
     }
 
     #[test]

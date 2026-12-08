@@ -2086,6 +2086,10 @@ async fn run_inner(
             ));
         }
         tool_descs.push((
+            crate::tools::skill_manage::SKILL_MANAGE_TOOL_NAME,
+            "Create or fix your own skills (reusable procedures) under skills/. Use when: a task needed non-obvious steps worth reusing, or a skill you used was wrong or the user corrected it. Don't use when: the knowledge is one-off, personal, or secret.",
+        ));
+        tool_descs.push((
         "cron_add",
         "Create a cron job. Supports schedule kinds: cron, at, every; and job types: shell or agent.",
     ));
@@ -4102,6 +4106,10 @@ async fn process_message_inner(
                 "Load the full source for an available skill by name.",
             ));
         }
+        tool_descs.push((
+            crate::tools::skill_manage::SKILL_MANAGE_TOOL_NAME,
+            "Create or fix your own skills (reusable procedures) under skills/.",
+        ));
         if config.browser.enabled {
             tool_descs.push(("browser_open", "Open approved URLs in browser."));
         }
@@ -20091,6 +20099,7 @@ Let me check the result."#;
                 cooldown_secs: 0,
                 nudge_interval_iterations: 1,
                 max_review_iterations: 2,
+                in_conversation: false,
             };
 
             crate::skills::review::maybe_run_skill_review(
@@ -20169,6 +20178,7 @@ Let me check the result."#;
             cooldown_secs: 0,
             nudge_interval_iterations: 1,
             max_review_iterations: 2,
+            in_conversation: false,
         };
 
         TOOL_LOOP_COST_TRACKING_CONTEXT
@@ -20257,6 +20267,7 @@ Let me check the result."#;
             cooldown_secs: 0,
             nudge_interval_iterations: 1,
             max_review_iterations: 2,
+            in_conversation: false,
         };
 
         TOOL_LOOP_COST_TRACKING_CONTEXT
@@ -20370,6 +20381,7 @@ Let me check the result."#;
             cooldown_secs: 0,
             nudge_interval_iterations: 1,
             max_review_iterations: 2,
+            in_conversation: false,
         };
 
         crate::skills::review::maybe_run_skill_review(

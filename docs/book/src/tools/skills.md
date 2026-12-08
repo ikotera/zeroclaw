@@ -314,6 +314,23 @@ Because reflection forwards turn content to the model provider, the task, the to
 
 > **Reflection vs. skill improvement.** Reflection (`[skills.skill_creation] reflection_enabled`) *creates a new skill* from a completed execution trace. The `[skills.skill_improvement]` background review fork is a separate feature that *patches existing skills* after they are used. They can be enabled independently.
 
+## Skill improvement
+
+The `[skills.skill_improvement]` background review fork runs after a turn that used at least `nudge_interval_iterations` tool rounds. It sees only `skills_list`, `skill_view`, and `skill_manage`, and may patch a skill, add a support file, create a class-level skill, or archive one. The CLI (`zeroclaw agent -m`) runs it after a single-shot turn.
+
+```toml
+[skills.skill_improvement]
+enabled = true                  # off by default
+cooldown_secs = 3600            # minimum interval between review patches of one skill
+nudge_interval_iterations = 10  # tool rounds in a turn before a review runs
+max_review_iterations = 8       # cap on the review fork's own model calls
+in_conversation = false         # also give skill_manage to the conversation agent
+```
+
+With `in_conversation = true` (requires `enabled = true`), the conversation agent itself gets `skill_manage` and a short skill-curation section in its system prompt: load a relevant skill before starting, record non-obvious procedures, fix a skill as soon as it proves wrong or the user corrects it, prefer patching over creating, and never store one-off details, secrets, or personal data. Conversation edits are not subject to `cooldown_secs`; they go through the normal approval and tool-receipt path. Pair it with `prompt_injection_mode = "compact"` so skills stay as one-line summaries until `read_skill` loads one.
+
+`skill_manage` writes only under the agent's `<workspace>/skills/`. Actions: `create` (new skill; the front-matter `name` must equal the kebab-case slug), `patch` (a targeted `old_string`/`new_string` edit or a full rewrite), `write_file` (support files), `archive`, and `restore`. Every overwrite first saves the previous version under `skills/.history/<slug>/` (the newest 20 per skill), and `restore` brings back the most recent or a named version, so a bad edit can be undone. Dot-prefixed folders in a skills directory (`.history`, `.archive`, `.git`) are never loaded as skills.
+
 ## See also
 
 - [Tools overview](./overview.md)

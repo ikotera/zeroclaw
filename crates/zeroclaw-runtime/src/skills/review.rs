@@ -586,6 +586,7 @@ mod tests {
             cooldown_secs: 0,
             nudge_interval_iterations: 1,
             max_review_iterations: 2,
+            in_conversation: false,
         };
         // One completed tool call so should_trigger at threshold 1 fires.
         let history = vec![

@@ -7618,6 +7618,13 @@ pub struct SkillImprovementConfig {
     /// Caps the fork's LLM cost. Default: `8`.
     #[serde(default = "default_max_review_iterations")]
     pub max_review_iterations: u32,
+    /// Let the conversation agent curate its own skills while it works:
+    /// register `skill_manage` (create, patch, restore under the agent's
+    /// `<workspace>/skills/`, with the same audit and version history as the
+    /// review fork) in the regular tool set, and add skill-curation guidance
+    /// to the system prompt. Requires `enabled = true`. Default: `false`.
+    #[serde(default)]
+    pub in_conversation: bool,
 }
 
 fn default_skill_improvement_cooldown() -> u64 {
@@ -7639,6 +7646,7 @@ impl Default for SkillImprovementConfig {
             cooldown_secs: 3600,
             nudge_interval_iterations: 10,
             max_review_iterations: 8,
+            in_conversation: false,
         }
     }
 }
